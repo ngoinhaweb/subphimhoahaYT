@@ -88,7 +88,7 @@ ApplicationWindow {{
             if item.metaObject().indexOfSignal("changeRequested(QVariant)") >= 0)
         selected_spy = QSignalSpy(font_picker.fontSelected)
         changed_spy = QSignalSpy(compact_bar.changeRequested)
-        for family in ("Lobster", "Be Vietnam Pro", "Bangers"):
+        for family in ("Montserrat", "Be Vietnam Pro", "Bangers"):
             point = button.mapToScene(QPointF(button.width()/2, button.height()/2)).toPoint()
             QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point)
             QTest.qWait(50)
@@ -160,15 +160,15 @@ ApplicationWindow {{
         popup = window.findChild(QObject, "subtitleFontPopup")
         assert popup.property("opened")
         view = window.findChild(QQuickItem, "subtitleFontList")
-        assert view.property("count") == 19
+        assert view.property("count") == 11
         search = window.findChild(QQuickItem, "subtitleFontSearch")
-        search.setProperty("text", "Lobster")
+        search.setProperty("text", "Montserrat")
         QTest.qWait(40)
         assert view.property("count") == 1
         QTest.keyClick(window, Qt.Key_Down)
         QTest.keyClick(window, Qt.Key_Return)
         QTest.qWait(80)
-        assert picker.property("family") == "Lobster"
+        assert picker.property("family") == "Montserrat"
         assert not popup.property("opened")
         picker.setProperty("language", "ja")
         open_picker()
@@ -235,8 +235,8 @@ ApplicationWindow {{
         QTest.qWait(40)
         picker = window.findChild(QObject, "fontPicker")
         trigger = window.findChild(QQuickItem, "subtitleFontButton")
-        for language, family in (("ko", "Black Han Sans"), ("ja", "Zen Maru Gothic"),
-                                 ("zh", "ZCOOL KuaiLe"), ("zh-tw", "Huninn")):
+        for language, family in (("ko", "Roboto"), ("ja", "Montserrat"),
+                                 ("zh", "Lexend"), ("zh-tw", "Bangers")):
             picker.setProperty("language", language)
             trigger.clicked.emit()
             QTest.qWait(80)

@@ -53,7 +53,7 @@ class SubtitleStyle(BaseModel):
     outline_color: str = Field(default="#000000", pattern=r"^#[0-9A-Fa-f]{6}$")
     bold: bool = False
     italic: bool = False
-    uppercase: bool = False
+    uppercase: bool = True
     shadow: int = Field(default=2, ge=0, le=100)
     letter_spacing: float = Field(default=0.0, ge=-20, le=100)
     letter_spacing_em: float = Field(default=0.2, ge=-0.5, le=1)

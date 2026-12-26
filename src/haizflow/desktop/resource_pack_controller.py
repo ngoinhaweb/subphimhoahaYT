@@ -310,7 +310,7 @@ class ResourcePackController(QObject):
             capability = "separation"
             if pack_id != "model-demucs":
                 context["device"] = "gpu" if pack_id.endswith("-gpu") else "cpu"
-        elif pack_id == "model-subtitle-ocr":
+        elif pack_id in {"model-subtitle-ocr", "model-lama-inpainting"}:
             capability = "ocr"
         elif pack_id == "model-speaker-identification":
             capability = "speaker"
@@ -329,7 +329,7 @@ class ResourcePackController(QObject):
         ordered_ids = [
             "model-whisper-small", "model-whisper-turbo",
             "model-hymt2-cpu", "model-hymt2-gpu", "model-omnivoice", "model-vieneu",
-            "model-demucs-cpu", "model-demucs-gpu", "model-subtitle-ocr",
+            "model-demucs-cpu", "model-demucs-gpu", "model-subtitle-ocr", "model-lama-inpainting",
             "browser-douyin-chromium",
         ]
         source_rows = {str(row.get("packId")): row for row in self.model._rows}
@@ -343,6 +343,7 @@ class ResourcePackController(QObject):
             "model-demucs-cpu": "Tách giọng nói khỏi nhạc trên CPU.",
             "model-demucs-gpu": "Tách giọng nói khỏi nhạc trên GPU NVIDIA.",
             "model-subtitle-ocr": "Nhận diện vị trí phụ đề gốc trong video.",
+            "model-lama-inpainting": "Tái tạo nền để xóa phụ đề, watermark và logo trên CPU.",
             "browser-douyin-chromium": "Tạo phiên Douyin riêng. Tải Chromium từ nguồn chính thức, không dùng trình duyệt cá nhân.",
         }
         result: list[dict] = []
@@ -359,7 +360,7 @@ class ResourcePackController(QObject):
                 group, title = "translation", "Dịch"
             elif pack_id.startswith("model-demucs"):
                 group, title = "separation", "Tách giọng"
-            elif pack_id == "model-subtitle-ocr":
+            elif pack_id in {"model-subtitle-ocr", "model-lama-inpainting"}:
                 group, title = "image", "Hình ảnh"
             elif pack_id == "browser-douyin-chromium":
                 group, title = "downloads", "Tải xuống"
@@ -379,7 +380,8 @@ class ResourcePackController(QObject):
                 source["detail"] = "Cần cài môi trường xử lý." if vi else "The processing runtime needs to be installed."
             needs_download = supporting or source.get("status") in {"missing", "paused", "failed"}
             runtime_available = all(
-                self.manager.archive_available(item) for item in supporting
+                not self.manager.definitions[item].engine_modules or self.manager.archive_available(item)
+                for item in supporting
             )
             if needs_download:
                 total_download = int(source.get("downloadSize", 0)) + sum(

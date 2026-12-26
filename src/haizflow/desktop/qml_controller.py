@@ -9231,3 +9231,10 @@ class HaizFlowController(QObject):
         self._preview_media.migrate_legacy_project_thumbnails()
 
     _open_path = staticmethod(open_path)
+
+    @Property(QObject, constant=True)
+    def lamaRemoval(self):
+        if not hasattr(self, "_lama_removal"):
+            from haizflow.desktop.lama_controller import LamaController
+            self._lama_removal = LamaController(self)
+        return self._lama_removal

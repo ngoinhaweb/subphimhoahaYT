@@ -17,6 +17,7 @@ Rectangle {
     signal newPublishProjectRequested
     signal settingsRequested
     signal productsRequested
+    signal lamaRequested
     signal apiKeysRequested
     signal packagesRequested
     signal mcpRequested
@@ -123,7 +124,8 @@ Rectangle {
             objectName: "productsNavigationButton"
             text: qsTr("Sản phẩm")
             selected: root.productsActive
-            onClicked: root.productsRequested()
+            onPressed: menuWasOpenOnPress = productsMenu.visible
+            onClicked: root.toggleMenu(productsMenu, productsButton, menuWasOpenOnPress)
         }
 
         Item {
@@ -192,6 +194,7 @@ Rectangle {
         editMenu.close();
         settingsMenu.close();
         helpMenu.close();
+        productsMenu.close();
         const anchorPosition = anchorButton.mapToItem(Overlay.overlay, 0, 0);
         const barBottom = root.mapToItem(Overlay.overlay, 0, root.height);
         menu.x = Math.round(Math.max(Theme.space8, Math.min(anchorPosition.x,
@@ -217,6 +220,22 @@ Rectangle {
     AppUpdatePopup {
         id: updatesPopup
         controller: root.updateController
+    }
+
+    TopBarPopupMenu {
+        id: productsMenu
+        parent: Overlay.overlay
+        menuContentWidth: Math.max(shopItem.implicitWidth, lamaItem.implicitWidth)
+        AppMenuItem {
+            id: shopItem
+            text: qsTr("Sản phẩm")
+            onTriggered: root.productsRequested()
+        }
+        AppMenuItem {
+            id: lamaItem
+            text: qsTr("Xóa sub")
+            onTriggered: root.lamaRequested()
+        }
     }
 
     TopBarPopupMenu {

@@ -30,6 +30,7 @@ from haizflow.core.model_integrity import (
     verify_omnivoice_model,
     verify_omnivoice_sdk,
     verify_subtitle_ocr_models,
+    verify_pack_assets,
     verify_whisper_model,
     verify_whisper_turbo_model,
     verify_whisperx_vad_model,
@@ -203,6 +204,16 @@ def built_in_pack_definitions() -> tuple[ResourcePackDefinition, ...]:
 
     from haizflow.services import douyin_component as browser
     definitions: list[ResourcePackDefinition] = [
+        ResourcePackDefinition(
+            pack_id="model-lama-inpainting", label="LaMa · Xóa sub, logo, watermark video",
+            group="image", version="1", capability="inpainting", backend="cpu",
+            dependencies=("model-subtitle-ocr",),
+            assets=(ModelAsset("lama", "LaMa ONNX FP32",
+                "https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx",
+                "lama/lama_fp32.onnx", 208044816,
+                "1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6"),),
+            download_size=208044816, installed_size=208044816,
+        ),
         ResourcePackDefinition(
             pack_id=browser.PACK_ID, label="Trình duyệt Douyin (Chromium)",
             group="downloads", version=browser.REVISION, capability="browser",
@@ -950,7 +961,9 @@ class ResourcePackManager:
     def _verify_model_pack(self, definition: ResourcePackDefinition) -> None:
         root = models_dir()
         pack_id = definition.pack_id
-        if pack_id == "model-whisper-small":
+        if pack_id == "model-lama-inpainting":
+            verify_pack_assets(root, pack_id, definition.version, definition.assets)
+        elif pack_id == "model-whisper-small":
             verify_whisper_model(root / "whisper" / "small")
             verify_whisperx_vad_model(root / "whisperx-vad")
             for language in ALIGNMENT_MODELS:
