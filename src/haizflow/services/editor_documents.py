@@ -88,6 +88,78 @@ def _is_nonempty_file(path: str) -> bool:
         return False
 
 
+def _replace_source_audio_with_separated_bed(video, document: EditorDocument) -> bool:
+    """Replace the automatic source clip with the published non-vocal stem.
+
+    The source-audio bus remains the routing slot used by preview and export.
+    User audio clips and the original video/audio files are never removed.
+    """
+    from haizflow.pipeline.manual_tools import _separated_background
+
+    separated = (_separated_background(video, validate=False)
+                 if getattr(video, "enable_audio_separation", False) else None)
+    path = str(((separated or {}).get("resolved_outputs") or {}).get("no_vocals") or "")
+    try:
+        usable = bool(path) and Path(path).is_file() and Path(path).stat().st_size > 44
+    except OSError:
+        usable = False
+    source = next((clip for clip in document.clips if clip.track_id == "source-audio"
+                   and clip.clip_id == "source-audio-1" and clip.asset_id == "source"
+                   and clip.kind == "audio"), None)
+    bed = next((clip for clip in document.clips if clip.track_id == "source-audio"
+                and clip.clip_id == "separated-background-1"
+                and clip.asset_id == "separated-background"), None)
+    track = next((track for track in document.tracks if track.track_id == "source-audio"), None)
+    if not track or (not source and not bed):
+        return False
+    if usable:
+        if source and bed:
+            return False  # Do not overwrite an independently edited timeline.
+        changed = False
+        if source:
+            document.clips.remove(source)
+            bed = source.model_copy(deep=True, update={"clip_id": "separated-background-1",
+                "asset_id": "separated-background", "name": "Nhạc và hiệu ứng"})
+            document.clips.append(bed)
+            changed = True
+        asset = next((asset for asset in document.assets if asset.asset_id == "separated-background"), None)
+        fingerprint = _fingerprint(path)
+        if asset is None:
+            document.assets.append(EditorAsset(asset_id="separated-background", kind="audio",
+                name="Nhạc và hiệu ứng", path=path, fingerprint=fingerprint,
+                duration_ms=document.sequence.duration_ms))
+            changed = True
+        elif asset.path != path or asset.fingerprint != fingerprint:
+            asset.path, asset.fingerprint = path, fingerprint
+            changed = True
+        if track.name == "Âm thanh nguồn":
+            track.name = "Nhạc và hiệu ứng"
+            changed = True
+        return changed
+    if bed and not source:
+        document.clips.remove(bed)
+        document.clips.append(bed.model_copy(deep=True, update={"clip_id": "source-audio-1",
+            "asset_id": "source", "name": "Âm thanh nguồn"}))
+        if not any(clip.asset_id == "separated-background" for clip in document.clips):
+            document.assets = [asset for asset in document.assets if asset.asset_id != "separated-background"]
+        if track.name == "Nhạc và hiệu ứng":
+            track.name = "Âm thanh nguồn"
+        return True
+    return False
+
+
+def replace_separated_source_audio_layer(video) -> bool:
+    """Update an existing timeline after separation; new timelines reconcile on open."""
+    document = load(video.video_id)
+    if document is None:
+        return False
+    changed = document.model_copy(deep=True)
+    if not _replace_source_audio_with_separated_bed(video, changed):
+        return False
+    save(video, changed)
+    return True
+
+
 def _source_duration_ms(video, segments: list[dict]) -> int:
     source = str((video.files or {}).get("video_input") or (video.files or {}).get("input_video") or "")
     try:
@@ -567,6 +639,7 @@ def _reconcile_media_assets(
             clip.metadata["state"] = "stale"
             dirty = True
 
+    dirty = _replace_source_audio_with_separated_bed(video, changed) or dirty
     return changed if dirty else document
 
 
@@ -647,6 +720,7 @@ def ensure(video) -> EditorDocument:
     if metadata_path.is_file() and not backup_path.exists():
         shutil.copy2(metadata_path, backup_path)
     document = build_legacy_document(video)
+    _replace_source_audio_with_separated_bed(video, document)
     ensure_primary(document)
     ensure_result(document)
     return save(video, document, bump_revision=False)

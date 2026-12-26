@@ -1746,6 +1746,10 @@ def _run_separation(video, reporter) -> None:
     _update_files(video.video_id, speech_audio=outputs["vocals"], background_audio=outputs["no_vocals"])
     current = video_store.get_video(video.video_id) or video
     if getattr(current, "project_type", "") == "manual":
+        # Publish the non-vocal stem in place of the automatic source layer.
+        # The original media remains available for analysis and regeneration.
+        if editor_documents.replace_separated_source_audio_layer(current):
+            video_store.log_to_video(video.video_id, "Đã thay lớp Âm thanh nguồn bằng nhạc và hiệu ứng đã tách.")
         removed = editor_documents.prune_empty_generated_voice_layers(current)
         if removed:
             video_store.log_to_video(video.video_id, f"Đã loại {removed} lớp giọng đọc rỗng khỏi timeline.")
