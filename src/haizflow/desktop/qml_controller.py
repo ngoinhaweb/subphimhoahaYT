@@ -3834,6 +3834,28 @@ class HaizFlowController(QObject):
         from haizflow.services.huaha_automation import project_settings
         return bool(project_settings(self._selected_project_key))
 
+    @Property(str, notify=selectedVideoChanged)
+    def hoaHaAutomationState(self):
+        video = self._selected_video()
+        if not video:
+            return "idle"
+        queued = self._processing_queue.contains(video.video_id)
+        if queued:
+            return "pausing" if video.status == "paused" else "running"
+        return "paused" if video.status == "paused" else "idle"
+
+    @Slot(result=bool)
+    def toggleHoaHaAutomation(self):
+        if not self.isHoaHaProject:
+            return False
+        state = self.hoaHaAutomationState
+        if state == "running":
+            HaizFlowController._project_commands_for(self).stop_video(confirm=False)
+            return True
+        if state == "pausing":
+            return False
+        return self.runHoaHaAutomation()
+
     @Slot(result=bool)
     def runHoaHaAutomation(self):
         video = self._selected_video()

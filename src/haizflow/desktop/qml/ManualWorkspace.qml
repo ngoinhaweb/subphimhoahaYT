@@ -1630,6 +1630,9 @@ Item {
     ManualToolNavigator {
         parent: leftDock
         anchors.fill: parent
+        hoaHaVisible: AppController.isHoaHaProject && AppController.hasSelectedVideo
+        hoaHaState: AppController.hoaHaAutomationState
+        onHoaHaToggled: AppController.toggleHoaHaAutomation()
         tools: [root.toolModel[0], root.toolModel[1], root.toolModel[2],
             Object.assign({}, root.toolModel[3], {label: qsTr("Che phụ đề")}),
             {label: qsTr("Watermark"), stageIndex: 7},

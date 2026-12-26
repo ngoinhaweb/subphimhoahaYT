@@ -12,6 +12,9 @@ Item {
     property int currentIndex: 0
     property bool srtEnabled: false
     property bool canRemoveSrt: false
+    property bool hoaHaVisible: false
+    property string hoaHaState: "idle"
+    signal hoaHaToggled()
     signal toolSelected(int index)
 
     ListView {
@@ -19,7 +22,7 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: fileActions.top
+        anchors.bottom: hoaHaVisible ? automationButton.top : fileActions.top
         anchors.margins: Theme.space8
         clip: true
         spacing: 2
@@ -76,6 +79,22 @@ Item {
             TapHandler { onTapped: root.toolSelected(row.stageIndex) }
         }
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+    }
+
+    StudioButton {
+        id: automationButton
+        objectName: "hoaHaAutomationButton"
+        visible: root.hoaHaVisible
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: fileActions.top
+        anchors.margins: Theme.space8
+        text: root.hoaHaState === "running" ? qsTr("Tạm dừng")
+            : root.hoaHaState === "pausing" ? qsTr("Đang tạm dừng…")
+            : root.hoaHaState === "paused" ? qsTr("Tiếp tục") : qsTr("Chạy tự động Hoa Hạ")
+        enabled: root.hoaHaState !== "pausing"
+        variant: "ghost"
+        onClicked: root.hoaHaToggled()
     }
 
     StudioButton {

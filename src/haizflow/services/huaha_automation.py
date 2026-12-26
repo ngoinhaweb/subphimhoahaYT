@@ -55,8 +55,8 @@ def project_settings(key):
 def preset(config):
     style = config.subtitle_style.model_copy(update={
         "font_size": 84, "position_x_percent": 50, "position_y_percent": 92,
-        "box_height_percent": 12, "letter_spacing": 4, "word_spacing": 4,
-        "letter_spacing_em": 0.2, "word_spacing_em": 0.2,
+        "box_height_percent": 12, "letter_spacing": 1, "word_spacing": 0.5,
+        "letter_spacing_em": 0, "word_spacing_em": 0,
     })
     return config.model_copy(update={
         "project_type": "manual", "target_language": "vi", "tts_provider": "vieneu-gpu",
@@ -186,18 +186,20 @@ def migrate_layout(video):
     from haizflow.services import editor_documents, video_store
 
     style = video.subtitle_style
-    if (style.position_y_percent != 89 or style.letter_spacing != 0
-            or style.word_spacing != 0 or style.letter_spacing_em != .2
-            or style.word_spacing_em != .2):
+    old_spacing = (style.letter_spacing, style.word_spacing)
+    if (style.position_y_percent not in (89, 92) or old_spacing not in ((0, 0), (4, 4))
+            or style.letter_spacing_em != .2 or style.word_spacing_em != .2):
         return
-    updated = style.model_copy(update={"position_y_percent": 92, "letter_spacing": 4, "word_spacing": 4})
+    updated = style.model_copy(update={"position_y_percent": 92, "letter_spacing": 1, "word_spacing": .5,
+                                       "letter_spacing_em": 0, "word_spacing_em": 0})
     def update(doc):
         for item in doc.styles:
-            if (item.style_id == doc.default_subtitle_style_id and item.position_y_percent == 89
-                    and item.letter_spacing == 0 and item.word_spacing == 0
+            if (item.style_id == doc.default_subtitle_style_id and item.position_y_percent in (89, 92)
+                    and (item.letter_spacing, item.word_spacing) == old_spacing
                     and item.letter_spacing_em == .2 and item.word_spacing_em == .2):
                 item.position_y_percent = 92
-                item.letter_spacing = item.word_spacing = 4
+                item.letter_spacing, item.word_spacing = 1, .5
+                item.letter_spacing_em = item.word_spacing_em = 0
     if editor_documents.load(video.video_id) is not None:
         editor_documents.mutate(video, update)
     video_store.update_video(video.video_id, subtitle_style=updated, subtitle_layout_override=True)

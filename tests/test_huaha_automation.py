@@ -27,7 +27,10 @@ def test_preset_uses_requested_voice_and_watermark():
     assert config.watermark_scale_percent == 145
     assert config.watermark_opacity_percent == 20
     assert config.subtitle_style.position_y_percent == 92
-    assert config.subtitle_style.letter_spacing == config.subtitle_style.word_spacing == 4
+    assert config.subtitle_style.letter_spacing == 1
+    assert config.subtitle_style.word_spacing == .5
+    assert config.subtitle_style.spacing_pixels == 1
+    assert config.subtitle_style.word_spacing_pixels == .5
     assert config.subtitle_layout_override
     assert VideoConfig().subtitle_style.position_y_percent == 89
 

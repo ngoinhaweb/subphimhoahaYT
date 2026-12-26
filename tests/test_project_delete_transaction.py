@@ -101,6 +101,29 @@ def test_locked_purge_is_journalled_and_finishes_on_restart(projects):
     assert project_store.get_project(keep["key"])
 
 
+def test_windows_locked_rename_detaches_and_retries_exact_root(projects, monkeypatch):
+    removed, keep, target = projects
+    replace = project_store.os.replace
+    root = removed["project_root"]
+    def locked(source, destination):
+        if str(source) == root:
+            raise PermissionError("preview still holds the directory")
+        return replace(source, destination)
+    with monkeypatch.context() as patcher:
+        patcher.setattr(project_store.os, "replace", locked)
+        def locked_purge(_):
+            raise PermissionError("locked")
+        patcher.setattr(project_store, "_remove_project_root", locked_purge)
+        assert project_store.delete_project_by_key(removed["key"])
+    assert not project_store.get_project(removed["key"])
+    assert target.exists()
+    journal = next(project_store._deletion_journal_dir().glob("*.json"))
+    assert json.loads(journal.read_text())["deferred"]
+    project_store.recover_project_deletions()
+    assert not target.exists() and not journal.exists()
+    assert project_store.get_project(keep["key"])
+
+
 def test_replaced_cleanup_target_is_never_deleted(projects):
     removed, _, _ = projects
     with (patch.object(project_store, "_remove_project_root", side_effect=OSError("locked")),

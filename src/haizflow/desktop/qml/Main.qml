@@ -70,7 +70,7 @@ ApplicationWindow {
     readonly property bool routeCanGoForward: routeHistoryIndex < routeHistory.length - 1
     readonly property bool projectWorkspaceVisible: currentRoute === routeSingleWorkspace || currentRoute === routeManualWorkspace || currentRoute === routeBatchWorkspace || currentRoute === routeBatchVideo || currentRoute === routeDownloadWorkspace || currentRoute === routePublishWorkspace
     readonly property bool otherDialogVisible: settingsLeaveDialog.visible || productShopLoader.active || lazyDialogVisible(projectSetupDialogLoader) || lazyDialogVisible(urlImportDialogLoader) || lazyDialogVisible(downloadProjectSourceDialogLoader) || lazyDialogVisible(batchSettingsDialogLoader) || lazyDialogVisible(translationReviewDialogLoader) || lazyDialogVisible(aboutDialogLoader) || lazyDialogVisible(copyrightDialogLoader) || appAlertDialog.visible || modelSetupOverlayLoader.active
-    readonly property bool globalNavigationBlocked: otherDialogVisible || startupShopOffer.dialogVisible
+    readonly property bool globalNavigationBlocked: otherDialogVisible
     readonly property bool downloadCanGoBack: routeHost.downloadCanGoBack
     readonly property bool downloadCanGoForward: routeHost.downloadCanGoForward
     readonly property bool canNavigateBack: !globalNavigationBlocked && (downloadCanGoBack || routeCanGoBack)
@@ -298,13 +298,6 @@ ApplicationWindow {
         canApply: !AppController.isProcessing
     }
 
-    StartupShopOffer {
-        id: startupShopOffer
-        catalog: root.startupShopCatalog
-        startupPage: root.currentRoute === root.routeHome
-        canOpen: root.active && !root.otherDialogVisible && !appConfirmationDialog.visible
-        onDirectoryRequested: if (!root.globalNavigationBlocked) productShopLoader.invoke("open", [])
-    }
 
     LazyDialogLoader {
         id: productShopLoader

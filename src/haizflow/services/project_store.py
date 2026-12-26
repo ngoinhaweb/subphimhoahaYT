@@ -58,8 +58,17 @@ def _force_remove_readonly(func, path, _exc_info) -> None:
         raise
 
 
+def _extended_path(path: str) -> str:
+    """Allow Windows filesystem operations on long project-owned paths."""
+    path = os.path.abspath(path)
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    return "\\\\?\\UNC\\" + path[2:] if path.startswith("\\\\") else "\\\\?\\" + path
+
+
 def _remove_project_root(root: str, attempts: int = 8, delay_seconds: float = 0.35) -> None:
     """Remove only the validated project root, tolerating brief Windows locks."""
+    root = _extended_path(root)
     safe_tree(root)
     last_error = None
     for attempt in range(attempts):
@@ -73,6 +82,8 @@ def _remove_project_root(root: str, attempts: int = 8, delay_seconds: float = 0.
             time.sleep(delay_seconds * (attempt + 1))
 
     if os.path.exists(root):
+        if isinstance(last_error, PermissionError):
+            raise last_error
         raise RuntimeError(f"Could not delete project folder after {attempts} attempts: {last_error}")
 
 
@@ -1088,8 +1099,10 @@ def _purge_detached_project(receipt: dict, journal: Path) -> None:
     root = str(receipt["retired_root"])
     original = str(receipt["original_root"])
     expected_name = f".haizflow-project-delete-{journal.stem}"
+    deferred = bool(receipt.get("deferred"))
     if (not re.fullmatch(r"[0-9a-f]{32}", journal.stem)
-            or Path(root).name != expected_name or Path(root).parent != Path(original).parent):
+            or (root != original if deferred else Path(root).name != expected_name)
+            or Path(root).parent != Path(original).parent):
         raise ValueError("Invalid project deletion receipt.")
     _validate_project_root(original, str(Path(original).parent))
     _validate_project_root(root, str(Path(original).parent))
@@ -1114,7 +1127,8 @@ def _recover_project_deletions() -> None:
             key, original, retired = receipt["key"], receipt["original_root"], receipt["retired_root"]
             if not re.fullmatch(r"[0-9a-f]{32}", journal.stem):
                 raise ValueError("Invalid project deletion journal.")
-            if (Path(retired).name != f".haizflow-project-delete-{journal.stem}"
+            if ((retired != original if receipt.get("deferred") else
+                 Path(retired).name != f".haizflow-project-delete-{journal.stem}")
                     or Path(retired).parent != Path(original).parent):
                 raise ValueError("Invalid project deletion paths.")
             with managed_storage_guard, _index_guard():
@@ -1122,6 +1136,9 @@ def _recover_project_deletions() -> None:
                 if registered:
                     if _record_root(registered) != original:
                         raise ValueError("Project ownership changed during deletion recovery.")
+                    if receipt.get("deferred"):
+                        journal.unlink(missing_ok=True)
+                        continue
                     _validate_project_root(retired, str(Path(original).parent))
                     owned_path(retired, retired, allow_root=True)
                     if os.path.lexists(retired):
@@ -1165,6 +1182,12 @@ def _delete_project_by_key(project_key_value: str, *, on_detached=None) -> bool:
             _write_json_atomic(str(journal), receipt)
             try:
                 os.replace(root, retired)
+            except PermissionError:
+                # Windows can keep a directory open after preview teardown.
+                # Detach the catalog entry and retain an identity-checked
+                # journal until the original directory can be removed.
+                receipt.update(retired_root=root, deferred=True)
+                _write_json_atomic(str(journal), receipt)
             except OSError:
                 journal.unlink(missing_ok=True)
                 raise
@@ -1175,16 +1198,21 @@ def _delete_project_by_key(project_key_value: str, *, on_detached=None) -> bool:
             # Renaming a directory never follows its child links. Validate the
             # complete tree here, before deletion, without freezing the GUI's
             # index reads or other projects' pin acquisition.
-            safe_tree(receipt["retired_root"])
+            safe_tree(_extended_path(receipt["retired_root"]))
             with managed_storage_guard, _index_guard():
                 records = _load_index()
                 current = next((row for row in records if row.get("key") == key), None)
-                if not current or _record_root(current) != root or os.path.lexists(root):
+                if not current or _record_root(current) != root or (
+                        not receipt.get("deferred") and os.path.lexists(root)):
                     raise RuntimeError("Project storage changed while preparing deletion.")
+                if receipt.get("deferred") and _deletion_identity(root) != receipt["identity"]:
+                    raise RuntimeError("Project storage identity changed.")
                 _save_index([item for item in records if item.get("key") != key])
         except Exception:
             with managed_storage_guard, _index_guard():
-                if (not os.path.lexists(root) and os.path.lexists(receipt["retired_root"])
+                if receipt.get("deferred"):
+                    journal.unlink(missing_ok=True)
+                elif (not os.path.lexists(root) and os.path.lexists(receipt["retired_root"])
                         and _deletion_identity(receipt["retired_root"]) == receipt["identity"]):
                     os.replace(receipt["retired_root"], root)
                     journal.unlink(missing_ok=True)
@@ -1192,5 +1220,10 @@ def _delete_project_by_key(project_key_value: str, *, on_detached=None) -> bool:
     if on_detached is not None:
         on_detached()
     if receipt is not None:
-        _purge_detached_project(receipt, journal)
+        try:
+            _purge_detached_project(receipt, journal)
+        except PermissionError:
+            # The catalog is already detached. Startup recovery retries the
+            # exact journalled identity after Windows releases the handle.
+            logging.getLogger(__name__).info("Project cleanup deferred: %s", journal)
     return True
