@@ -15,7 +15,8 @@ QtObject {
         if (/503|502|504|service unavailable/i.test(raw)) return qsTr("Máy chủ tạm thời không đáp ứng. Hãy thử lại sau.");
         if (/connection.*(?:reset|failed)|network|DNS/i.test(raw)) return qsTr("Kết nối bị gián đoạn. Hãy kiểm tra mạng rồi thử lại.");
         if (/timed? ?out|timeout/i.test(raw)) return qsTr("Tác vụ chưa phản hồi kịp. Hãy thử lại.");
-        if (/permission denied|access.*denied|WinError (?:5|32)|being used by another process/i.test(raw)) return qsTr("Không truy cập được tệp. Hãy đóng ứng dụng đang dùng tệp.");
+        if (/permission denied|access.*denied|WinError (?:5|32|33)\b|being used by another process/i.test(raw)) return qsTr("Không truy cập được tệp. Kiểm tra quyền ghi tại vị trí lưu và đóng ứng dụng đang dùng tệp rồi thử lại.");
+        if (/\[Errno 2\].*No such file or directory|WinError 2\b/i.test(raw)) return qsTr("Không tìm thấy tệp hoặc thư mục. Khi cài gói, hãy kiểm tra vị trí lưu và thử một đường dẫn ngắn hơn.");
         if (!raw || technical(raw) || raw.length > 180 || raw.indexOf("\n") >= 0)
             return fallback || qsTr("Không thể hoàn tất thao tác. Mở Chi tiết để xem nguyên nhân.");
         return raw;
