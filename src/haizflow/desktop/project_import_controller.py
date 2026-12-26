@@ -114,6 +114,9 @@ class ProjectImportController:
         """
         host = self._host
         config = host._build_config().model_copy(deep=True)
+        from haizflow.services import huaha_automation
+        if huaha_automation.project_settings(getattr(host, "_selected_project_key", "")):
+            return huaha_automation.preset(config)
         from haizflow.schemas.video import subtitle_style_for_project
 
         starting_style = subtitle_style_for_project(
@@ -535,6 +538,11 @@ class ProjectImportController:
                     host.batchChanged.emit()
                 else:
                     host._select_video(video)
+                from haizflow.services import huaha_automation
+                if huaha_automation.project_settings(project_key):
+                    video_store.update_video(video.video_id, manual_target_tool="huaha",
+                                             status="pending", error=None)
+                    host._enqueue_video(video.video_id)
         elif operation == "replace" and created_ids:
             video = video_store.get_video(created_ids[0])
             if video:

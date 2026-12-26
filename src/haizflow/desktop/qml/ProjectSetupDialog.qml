@@ -12,7 +12,8 @@ AppDialog {
 
     preferredWidth: 560
     maximumWidth: 620
-    title: projectType === "batch"
+    title: projectType === "huaha" ? qsTr("Dự án sub phim Hoa Hạ auto Việt Nam")
+        : projectType === "batch"
         ? qsTr("Dự án hàng loạt")
         : projectType === "manual"
             ? qsTr("Dự án thủ công")
@@ -24,7 +25,7 @@ AppDialog {
 
     function openForType(type) {
         AppController.prepareProjectCreationDirectory();
-        projectType = ["batch", "manual", "download", "publish"].includes(type)
+        projectType = ["batch", "manual", "download", "publish", "huaha"].includes(type)
             ? type : "single"
         open()
     }

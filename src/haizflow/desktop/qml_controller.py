@@ -3829,6 +3829,24 @@ class HaizFlowController(QObject):
     def projectType(self):
         return self._project_type
 
+    @Property(bool, notify=projectSetupChanged)
+    def isHoaHaProject(self):
+        from haizflow.services.huaha_automation import project_settings
+        return bool(project_settings(self._selected_project_key))
+
+    @Slot(result=bool)
+    def runHoaHaAutomation(self):
+        video = self._selected_video()
+        if not video or video.project_type != "manual" or self._processing_queue.contains(video.video_id):
+            return False
+        from haizflow.services.huaha_automation import project_settings
+        from haizflow.pipeline.process_registry import prepare_video_resume
+        if not project_settings(video.project_key):
+            return False
+        prepare_video_resume(video.video_id)
+        video_store.update_video(video.video_id, manual_target_tool="huaha", status="pending", error=None)
+        return self._enqueue_video(video.video_id)
+
     @Property(str, notify=projectSetupChanged)
     def projectRoot(self):
         if not self._selected_project_key:
@@ -4113,6 +4131,24 @@ class HaizFlowController(QObject):
 
     @Slot(str, str, str, result=bool)
     def prepareProject(self, project_name, project_directory, project_type):
+        if project_type == "huaha":
+            from haizflow.services import huaha_automation, project_store
+            try:
+                source, subtitles = huaha_automation.discover(project_directory)
+            except (OSError, ValueError) as exc:
+                self.appAlertRequested.emit("Dự án Hoa Hạ", str(exc), "warning")
+                return False
+            if not HaizFlowController._project_import_for(self).prepare_project(
+                    project_name, project_directory, "manual"):
+                return False
+            try:
+                project = project_store.get_project(self._selected_project_key)
+                huaha_automation.mark_project(project, source, subtitles)
+                self.projectSetupChanged.emit()
+            except (OSError, ValueError, TypeError) as exc:
+                self.appAlertRequested.emit("Dự án Hoa Hạ", str(exc), "warning")
+                return False
+            return HaizFlowController._project_import_for(self).import_video(str(source))
         return HaizFlowController._project_import_for(self).prepare_project(
             project_name, project_directory, project_type
         )

@@ -12,6 +12,15 @@ ColumnLayout {
     onAppliedAudioSeparationChanged: draftAudioSeparation = appliedAudioSeparation
     spacing: Theme.space8
 
+    StudioButton {
+        Layout.fillWidth: true
+        visible: AppController.isHoaHaProject
+        text: qsTr("Chạy hoặc tiếp tục Sub phim Hoa Hạ autovn")
+        variant: "primary"
+        enabled: root.inspector.editable && !root.inspector.taskQueued && AppController.hasSelectedVideo
+        onClicked: AppController.runHoaHaAutomation()
+    }
+
     SettingLabel {
         Layout.fillWidth: true
         text: qsTr("Video nguồn")

@@ -484,7 +484,10 @@ def _reconcile_media_assets(
     dirty = False
 
     tracks_by_id = {track.track_id: track for track in changed.tracks}
+    has_huaha_bed = any(clip.clip_id == "huaha-bed-1" for clip in changed.clips)
     for track_id, kind, name, order in TRACKS:
+        if track_id == "source-audio" and has_huaha_bed:
+            continue
         if track_id not in tracks_by_id:
             changed.tracks.append(
                 EditorTrack(track_id=track_id, kind=kind, name=name, order=order)

@@ -931,6 +931,8 @@ def export_signature(video, *, validate: bool = True) -> str:
     retained_ocr = (video.files or {}).get("assembly_prefix_ocr")
     editor_document = editor_documents.load(video.video_id)
     return manual_artifacts.signature(
+        *(["huaha-masks-v1", manual_artifacts.file_state((video.files or {}).get("huaha_masks"))]
+          if (video.files or {}).get("huaha_masks") else []),
         manual_artifacts.file_state(_video_input(video)),
         audio_signature(video, validate=validate),
         (subtitle or {}).get("signature", ""),
@@ -2559,6 +2561,13 @@ def _run_export(video, reporter) -> None:
             export_inputs = [audio["artifact_id"]]
             reporter.update(5, "manual_export_preparing", "Đang chuẩn bị video nguồn")
             render_input = _video_input(video)
+            from haizflow.services.huaha_automation import project_settings
+            huaha = bool(project_settings(getattr(video, "project_key", "")))
+            if huaha:
+                from haizflow.pipeline.huaha_masks import render_masks
+                prepared = staging / "masked-source.mp4"
+                render_masks(video.video_id, render_input, prepared)
+                render_input = str(prepared)
             render_audio = audio_path
             source_segments = manual_artifacts.active(video, "recognition")
             intervals: list[tuple[float, float]] = []
@@ -2584,7 +2593,7 @@ def _run_export(video, reporter) -> None:
                 resolved_subtitle_style(editor_document, video.subtitle_style),
                 video.crop,
                 video.video_id,
-                _ocr_region(video),
+                None if huaha else _ocr_region(video),
                 video.watermark_text,
                 subtitle_layout_override=bool(video.subtitle_layout_override),
                 subtitle_language=str(getattr(video, "subtitle_language", "") or getattr(video, "target_language", "")),
@@ -2615,6 +2624,8 @@ def _run_export(video, reporter) -> None:
             )
             reporter.update(91, "manual_export", "Đang ghép các lớp hình ảnh")
             finished = str(staging / "video-base.mp4")
+            if huaha:
+                prepared.unlink(missing_ok=True)
             reporter.update(94, "manual_export", "Đang hoàn thiện video theo chất lượng đã chọn")
             # Both paths are fresh outputs owned by this staging producer;
             # rename instead of copying the entire MP4 for no-op passes.

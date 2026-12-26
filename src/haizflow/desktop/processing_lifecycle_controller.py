@@ -341,6 +341,10 @@ class ProcessingLifecycleController:
             if getattr(current_video, "project_type", "single") == "manual":
                 target_tool = str(getattr(current_video, "manual_target_tool", "") or "")
                 if target_tool:
+                    if target_tool == "huaha":
+                        from haizflow.services.huaha_automation import run
+                        run(video_id, self.on_translation_published)
+                        return
                     from haizflow.pipeline.manual_tools import run_manual_tool_sync
 
                     video_store.log_to_video(video_id, f"Manual tool requested: {target_tool}.")

@@ -9,6 +9,7 @@ Rectangle {
     id: root
 
     signal newSingleProjectRequested
+    signal newHoaHaProjectRequested
     signal manualProjectRequested
     signal newBatchProjectRequested
     signal newDownloadProjectRequested
@@ -265,6 +266,7 @@ Rectangle {
         parent: Overlay.overlay
         menuContentWidth: Math.max(
             newSingleProjectItem.implicitWidth,
+            newHoaHaProjectItem.implicitWidth,
             newManualProjectItem.implicitWidth,
             newBatchProjectItem.implicitWidth,
             newDownloadProjectItem.implicitWidth,
@@ -275,6 +277,12 @@ Rectangle {
 
             text: qsTr("Dự án Tự động mới")
             onTriggered: root.newSingleProjectRequested()
+        }
+
+        AppMenuItem {
+            id: newHoaHaProjectItem
+            text: qsTr("Sub phim Hoa Hạ autovn")
+            onTriggered: root.newHoaHaProjectRequested()
         }
 
         AppMenuItem {
