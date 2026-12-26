@@ -59,7 +59,8 @@ def export_events(segments, layout, fixed, directory):
                 bold=int(style_payload.get("font_weight", 400)) >= 600,
                 italic=bool(style_payload.get("italic", False)),
                 uppercase=bool(style_payload.get("uppercase", False)),
-                letterSpacing=style_payload.get("letter_spacing", resolved.get("letterSpacing", 0)),
+                letterSpacing=float(style_payload.get("letter_spacing", 0)) + float(style_payload.get("letter_spacing_em", 0)) * float(style_payload.get("font_size", 60)),
+                wordSpacing=float(style_payload.get("word_spacing_em", 0)) * float(style_payload.get("font_size", 60)),
                 alignment=style_payload.get("alignment", resolved.get("alignment", "center")),
                 shadow=round(max(
                     abs(float(style_payload.get("shadow_offset_x", 0) or 0)),
@@ -92,6 +93,8 @@ def export_events(segments, layout, fixed, directory):
             uppercase=bool(resolved.get("uppercase", False)),
             shadow=round(float(resolved.get("shadow", 2))),
             letter_spacing=float(resolved.get("letterSpacing", resolved.get("letter_spacing", 0)) or 0),
+            letter_spacing_em=0,
+            word_spacing_em=float(resolved.get("wordSpacing", 0) or 0) / max(1, float(resolved["fontSize"])),
             alignment=str(resolved.get("alignment") or "center"),
         )
         subtitles = [

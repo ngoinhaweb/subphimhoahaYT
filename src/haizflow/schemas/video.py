@@ -1,6 +1,6 @@
 from typing import Annotated, Any, Dict, Literal, Optional
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from haizflow.core.subtitle_fonts import normalise_subtitle_font
 from haizflow.core.model_choices import default_tts_voice
@@ -43,8 +43,8 @@ class SubtitleStyle(BaseModel):
     margin_bottom: int = Field(default=40, ge=0, le=1000)
     outline: int = Field(default=2, ge=0, le=40)
     max_chars_per_line: int = Field(default=32, ge=12, le=200)
-    position_x_percent: int = Field(default=51, ge=0, le=100)
-    position_y_percent: int = Field(default=96, ge=0, le=100)
+    position_x_percent: int = Field(default=50, ge=0, le=100)
+    position_y_percent: int = Field(default=89, ge=0, le=100)
     box_width_percent: int = Field(default=72, ge=20, le=100)
     box_height_percent: int = Field(default=6, ge=1, le=100)
     font_family: str = Field(default=SUBTITLE_FONT_FAMILY, max_length=80)
@@ -56,18 +56,39 @@ class SubtitleStyle(BaseModel):
     uppercase: bool = False
     shadow: int = Field(default=2, ge=0, le=100)
     letter_spacing: float = Field(default=0.0, ge=-20, le=100)
+    letter_spacing_em: float = Field(default=0.2, ge=-0.5, le=1)
+    word_spacing_em: float = Field(default=0.2, ge=-0.5, le=1)
     alignment: Literal["left", "center", "right"] = "center"
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_default_layout(cls, value):
+        if isinstance(value, dict) and "letter_spacing_em" not in value:
+            value = dict(value)
+            if value.get("position_x_percent", 51) in (50, 51) and value.get("position_y_percent") in (80, 88, 96):
+                value["position_y_percent"] = 89
+            if value.get("letter_spacing", 0):
+                value.update(letter_spacing_em=0, word_spacing_em=0)
+        return value
 
     @field_validator("font_family", mode="before")
     @classmethod
     def bundled_subtitle_font(cls, value):
         return normalise_subtitle_font(value)
 
+    @property
+    def spacing_pixels(self) -> float:
+        return self.letter_spacing + self.font_size * self.letter_spacing_em
+
+    @property
+    def word_spacing_pixels(self) -> float:
+        return self.font_size * self.word_spacing_em
+
 
 def subtitle_style_for_project(project_type: str, style: SubtitleStyle, *, overridden: bool = False) -> SubtitleStyle:
     """Choose a legible Manual starting layout without replacing user styling."""
     if project_type == "manual" and not overridden and style == SubtitleStyle():
-        return style.model_copy(update={"font_size": 84, "position_y_percent": 80,
+        return style.model_copy(update={"font_size": 84, "position_y_percent": 89,
                                         "box_height_percent": 12, "position_x_percent": 50})
     return style.model_copy(deep=True)
 

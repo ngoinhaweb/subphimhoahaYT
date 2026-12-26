@@ -276,7 +276,7 @@ class TimelineRenderTests(unittest.TestCase):
         self.assertEqual(output_bytes, b"previous-good-export")
         self.assertEqual(partial_outputs, [])
 
-    def test_render_blurs_detected_region_and_places_new_subtitles_there(self):
+    def test_render_blurs_detected_region_and_places_new_subtitles_at_default_position(self):
         captured = {}
 
         class FakeProcess:
@@ -324,13 +324,13 @@ class TimelineRenderTests(unittest.TestCase):
         self.assertIn("fontsdir=", command[command.index("-filter_complex") + 1])
         font_directory = render._karaoke_font_directory().resolve().as_posix().replace(":", "\\:")
         self.assertIn(f"fontsdir='{font_directory}'", filter_graph)
-        self.assertIn("\\an5\\pos(960,886)\\fs", ass_text)
+        self.assertIn("\\an5\\pos(960,961)\\fs", ass_text)
         self.assertIn("\\fscx100", ass_text)
         self.assertIn("Style: Default,Bangers,", ass_text)
         self.assertIn("&H0000EFFF,&H00FFFFFF", ass_text)
         self.assertIn("\\shad2", ass_text)
         self.assertIn("{\\kf", ass_text)
-        self.assertIn("\\pos(960,886)", ass_text)
+        self.assertIn("\\pos(960,961)", ass_text)
 
     def test_manual_subtitle_layout_does_not_disable_original_subtitle_blur(self):
         captured = {}
@@ -957,7 +957,7 @@ class TimelineRenderTests(unittest.TestCase):
         self.assertEqual(layout["outputHeight"], 1920)
         self.assertEqual(layout["fontSize"], 92)
         self.assertEqual(layout["positionXPercent"], 50)
-        self.assertEqual(layout["positionYPercent"], 76)
+        self.assertEqual(layout["positionYPercent"], 89)
         self.assertEqual(layout["layoutWidth"], 324)
 
     def test_exact_layout_preview_uses_renderer_width_not_form_default(self):

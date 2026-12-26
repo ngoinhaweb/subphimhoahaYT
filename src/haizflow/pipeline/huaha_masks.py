@@ -1,6 +1,7 @@
 """Frame-local source subtitle masks for the Hoa Ha preset."""
 import json
 import subprocess
+import time
 from fractions import Fraction
 from pathlib import Path
 
@@ -51,7 +52,8 @@ def match_region(output, cue_text, width, height):
 
 def _probe(path):
     raw = subprocess.check_output([_binary("ffprobe"), "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=avg_frame_rate", "-of", "json", str(path)])
+        "-show_entries", "stream=avg_frame_rate", "-of", "json", str(path)],
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     rate = Fraction(json.loads(raw)["streams"][0]["avg_frame_rate"])
     if rate <= 0 or rate > 120:
         raise ValueError("Tốc độ khung hình không hợp lệ.")
@@ -62,7 +64,8 @@ def _frames(path, width, height, rate):
     import numpy as np
     command = [_binary("ffmpeg"), "-nostdin", "-v", "error", "-i", str(path), "-an",
         "-vf", f"fps={rate},scale={width}:{height}", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     size = width * height * 3
     try:
         while True:
@@ -114,17 +117,18 @@ def prepare_masks(video_id):
     from haizflow.pipeline.huaha_detector import detect_region
     from haizflow.pipeline.process_registry import check_cancellation
     from haizflow.services import video_store, subtitle_import
+    from haizflow.utils.ffmpeg import get_video_duration
 
     video = video_store.get_video(video_id)
     source = _video_input(video)
     cues = subtitle_import.load_segments(video)
     width, height = get_video_dimensions(source)
-    small_w = min(width, 960)
+    small_w = min(width, 640)
     small_h = max(2, round(height * small_w / width))
     rate = _probe(source)
     path = Path(video_store.get_video_dir(video_id)) / "input" / "huaha-masks.json"
     state = Path(source).stat()
-    signature = ["visual-detector-v2", str(source), state.st_size, state.st_mtime_ns, str(rate), cues]
+    signature = ["visual-detector-v3", str(source), state.st_size, state.st_mtime_ns, str(rate), cues]
     try:
         cached = json.loads(path.read_text(encoding="utf-8"))
         if cached.get("signature") == signature and (video.files or {}).get("huaha_masks"):
@@ -132,14 +136,37 @@ def prepare_masks(video_id):
     except (OSError, ValueError):
         pass
     cues = sorted(cues, key=lambda c: float(c["start"]))
-    masks, index = [], 0
+    duration = max(0.001, get_video_duration(source))
+    checkpoint = path.with_name("huaha-masks.partial.json")
+    masks, index, resume_frame = [], 0, 0
+    try:
+        partial = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if partial.get("signature") == signature:
+            masks, resume_frame = partial["masks"], int(partial["next_frame"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     reference, reference_region, reference_cue = None, None, -1
-    video_store.update_video(video_id, status="processing", step="huaha_masks", step_detail="Đang nhận diện vùng phụ đề")
+    last_probe, last_update, last_checkpoint = -1.0, 0.0, resume_frame
+    started = time.monotonic()
+    video_store.update_video(video_id, status="processing", step="huaha_masks", progress=0,
+                             step_detail="Đang nhận diện vùng phụ đề")
     for frame_no, frame in enumerate(_frames(source, small_w, small_h, rate)):
         check_cancellation(video_id)
         t = float(Fraction(frame_no, 1) / rate)
-        if frame_no and frame_no % max(1, round(float(rate) * 10)) == 0:
-            video_store.update_video(video_id, step_detail=f"Đang nhận diện phụ đề · {int(t)} giây")
+        if frame_no < resume_frame:
+            continue
+        now = time.monotonic()
+        if now - last_update >= 1:
+            elapsed_video = max(0.0, t - float(Fraction(resume_frame, 1) / rate))
+            eta = ((duration - t) * (now - started) / elapsed_video
+                   if elapsed_video > 1 else None)
+            video_store.update_video(video_id, progress=min(99, max(0, int(100*t/duration))),
+                estimated_remaining_seconds=max(0, round(eta)) if eta is not None else None,
+                step_detail=f"Đang nhận diện phụ đề · {int(t)} / {int(duration)} giây")
+            last_update = now
+        if frame_no - last_checkpoint >= max(1, round(float(rate) * 30)):
+            atomic_json(checkpoint, {"signature": signature, "next_frame": frame_no, "masks": masks}, indent=None)
+            last_checkpoint = frame_no
         while index < len(cues) and float(cues[index]["end"]) <= t:
             index += 1
         if index >= len(cues) or t < float(cues[index]["start"]):
@@ -148,8 +175,12 @@ def prepare_masks(video_id):
                          if reference_region is not None and reference_cue == index else None)
         if _same_glyphs(reference, signature_now):
             region = reference_region
+        elif reference_cue == index and reference_region is None and t - last_probe < .125:
+            # No text at the last probe. Never apply a mask to unverified frames.
+            continue
         else:
             region = detect_region(frame)
+            last_probe = t
             reference_region, reference_cue = region, index
             reference = _glyph_signature(frame, region) if region is not None else None
         if region is None:
@@ -161,8 +192,11 @@ def prepare_masks(video_id):
     if not masks:
         raise ValueError("Không nhận diện được vùng chữ trong thời gian SRT. Hãy kiểm tra gói OCR và video nguồn.")
     atomic_json(path, {"signature": signature, "rate": str(rate), "masks": masks}, indent=None)
+    checkpoint.unlink(missing_ok=True)
     video_store.update_video(video_id, files={**(video_store.get_video(video_id).files or {}),
-                                              "huaha_masks": str(path)})
+                                              "huaha_masks": str(path)}, progress=100,
+                             estimated_remaining_seconds=None,
+                             step_detail="Đã nhận diện vùng phụ đề")
     return path
 
 
@@ -180,7 +214,8 @@ def render_masks(video_id, source, destination):
     command = [_binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-f", "rawvideo",
         "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(rate), "-i", "pipe:0",
         "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", str(destination)]
-    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         for frame_no, frame in enumerate(_frames(source, width, height, rate)):
             check_cancellation(video_id)

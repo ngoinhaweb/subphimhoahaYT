@@ -65,9 +65,12 @@ def detect_region(frame):
     from PIL import Image, ImageFilter
 
     height, width = frame.shape[:2]
-    scale = min(736 / min(width, height), 1280 / max(width, height))
-    w, h = max(32, round(width * scale / 32) * 32), max(32, round(height * scale / 32) * 32)
-    image = Image.fromarray(frame).resize((w, h), Image.Resampling.BILINEAR)
+    # Infer only in the lower half, where subtitle candidates are accepted.
+    top = int(height * .50)
+    crop_height = height - top
+    scale = min(640 / min(width, crop_height), 896 / max(width, crop_height))
+    w, h = max(32, round(width * scale / 32) * 32), max(32, round(crop_height * scale / 32) * 32)
+    image = Image.fromarray(frame[top:]).resize((w, h), Image.Resampling.BILINEAR)
     # RapidOCR's detector expects BGR, normalized with mean and std of 0.5.
     pixels = np.asarray(image, dtype=np.float32)[:, :, ::-1] / 127.5 - 1
     tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
@@ -80,8 +83,8 @@ def detect_region(frame):
     candidates = []
     for x, y, r, b in _components(mask):
         bw, bh = (r - x) / mw, (b - y) / mh
-        cx, cy = (x + r) / (2 * mw), (y + b) / (2 * mh)
-        if not (.035 <= bw <= .78 and .008 <= bh <= .10 and .25 <= cx <= .75 and .52 <= cy <= .98):
+        cx, cy = (x + r) / (2 * mw), (top + (y + b) / (2 * mh) * crop_height) / height
+        if not (.035 <= bw <= .78 and .008 <= bh * crop_height / height <= .10 and .25 <= cx <= .75 and .52 <= cy <= .98):
             continue
         score = float(probability[y:b, x:r].mean())
         if score >= .12:
@@ -95,4 +98,5 @@ def detect_region(frame):
                 and abs((c[0] + c[2] - ax - ar) / (2 * mw)) <= .15]
     x, y = max(0, min(c[0] for c in selected) - 2), max(0, min(c[1] for c in selected) - 2)
     r, b = min(mw, max(c[2] for c in selected) + 2), min(mh, max(c[3] for c in selected) + 2)
-    return tuple(round(v, 5) for v in (100*x/mw, 100*y/mh, 100*(r-x)/mw, 100*(b-y)/mh))
+    return tuple(round(v, 5) for v in (100*x/mw, 100*(top+y/mh*crop_height)/height,
+                                      100*(r-x)/mw, 100*(b-y)/mh*crop_height/height))

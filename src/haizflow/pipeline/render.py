@@ -285,16 +285,22 @@ def _allocate_centiseconds(units: list[str], duration_seconds: float) -> list[in
     return durations
 
 
-def _karaoke_ass_text(text: str, duration_seconds: float) -> str:
+def _karaoke_ass_text(text: str, duration_seconds: float, style=None) -> str:
     """Create a white-to-gold left-to-right ASS karaoke sweep."""
     units = _karaoke_units(text)
     durations = _allocate_centiseconds(units, duration_seconds)
-    return _karaoke_ass_from_units(units, durations)
+    return _karaoke_ass_from_units(units, durations, style)
 
 
-def _karaoke_ass_from_units(units: list[str], durations: list[int]) -> str:
+def _karaoke_ass_from_units(units: list[str], durations: list[int], style=None) -> str:
     """Render a pre-timed karaoke sequence without reallocating its clock."""
-    return "".join(f"{{\\kf{duration}}}{_escape_ass_text(unit)}" for unit, duration in zip(units, durations))
+    def escaped(unit):
+        value = _escape_ass_text(unit)
+        if not style or not style.word_spacing_pixels:
+            return value
+        base = style.spacing_pixels
+        return value.replace(" ", f"{{\\fsp{base + style.word_spacing_pixels}}} {{\\fsp{base}}}")
+    return "".join(f"{{\\kf{duration}}}{escaped(unit)}" for unit, duration in zip(units, durations))
 
 
 def _karaoke_part_timelines(
@@ -607,7 +613,7 @@ def _split_caption_lines_by_width(
             # conservative full-em reserve for genuinely uncovered glyphs.
             advance = (sum(advances[char] for char in visible) if caseless
                        else font.getlength(visible) * advance_scale)
-            advance += max(0, len(visible) - 1) * style.letter_spacing
+            advance += max(0, len(visible) - 1) * style.spacing_pixels
             if advance > width and end > start + 1:
                 break
             tail_cost, tail_lines = best[end]
@@ -818,7 +824,7 @@ def _write_positioned_ass(
             f"{_ass_color(subtitle_style.karaoke_color)},{_ass_color(subtitle_style.text_color)},"
             f"{_ass_color(subtitle_style.outline_color)},&H80000000,"
             f"{-1 if subtitle_style.bold else 0},{-1 if subtitle_style.italic else 0},0,0,"
-            f"100,100,{subtitle_style.letter_spacing},0,1,{style_outline},{subtitle_style.shadow},5,0,0,{subtitle_style.margin_bottom},1",
+            f"100,100,{subtitle_style.spacing_pixels},0,1,{style_outline},{subtitle_style.shadow},5,0,0,{subtitle_style.margin_bottom},1",
             "",
             "[Events]",
             "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
@@ -869,7 +875,7 @@ def _write_positioned_ass(
             ):
                 if cue_style.uppercase:
                     units = [unit.upper() for unit in units]
-                karaoke = _karaoke_ass_from_units(units, durations)
+                karaoke = _karaoke_ass_from_units(units, durations, cue_style)
                 cue_outline = _karaoke_outline(font_size, cue_style.outline)
                 inline_style = (
                     f"\\fn{ass_font_family(cue_style.font_family)}"
@@ -878,7 +884,7 @@ def _write_positioned_ass(
                     f"\\3c{_ass_color(cue_style.outline_color)}"
                     f"\\b{1 if cue_style.bold else 0}"
                     f"\\i{1 if cue_style.italic else 0}"
-                    f"\\fsp{cue_style.letter_spacing}"
+                    f"\\fsp{cue_style.spacing_pixels}"
                 )
                 lines.append(
                     f"Dialogue: 0,{_ass_timestamp(start_time)},{_ass_timestamp(end_time)},Default,,0,0,0,,"
@@ -890,7 +896,7 @@ def _write_positioned_ass(
             end_time = _ass_timestamp(subtitle.start + timedelta(seconds=speech_seconds))
             karaoke = _karaoke_ass_text(
                 subtitle.content.upper() if cue_style.uppercase else subtitle.content,
-                speech_seconds,
+                speech_seconds, cue_style,
             )
             cue_outline = _karaoke_outline(
                 cue_style.font_size,
@@ -898,7 +904,7 @@ def _write_positioned_ass(
             )
             lines.append(
                 f"Dialogue: 0,{start_time},{end_time},Default,,0,0,0,,"
-                f"{{\\an{alignment_tag}\\pos({x},{y})\\fn{ass_font_family(cue_style.font_family)}\\fsp{cue_style.letter_spacing}"
+                f"{{\\an{alignment_tag}\\pos({x},{y})\\fn{ass_font_family(cue_style.font_family)}\\fsp{cue_style.spacing_pixels}"
                 f"\\bord{cue_outline}\\shad{cue_style.shadow}}}{karaoke}"
             )
     with open(ass_path, "w", encoding="utf-8-sig") as file:
@@ -1063,7 +1069,7 @@ def _style_for_original_subtitle_region(
     output_width: int,
     output_height: int,
 ) -> SubtitleStyle:
-    """Use a stable caption preset and centre it on the detected source text."""
+    """Scale the caption preset while keeping its chosen screen position."""
     short_side = max(1, min(output_width, output_height))
     aspect_ratio = output_height / max(1, output_width)
     # Fixed presets at the common 1080-pixel short edge. Only the output
@@ -1075,12 +1081,10 @@ def _style_for_original_subtitle_region(
         reference_size = round(reference_size * 1.25)
     font_size = max(28, min(185, round(reference_size * short_side / 1080)))
     outline = _karaoke_outline(font_size, subtitle_style.outline)
-    if region_layout:
-        x_percent = round(max(0, min(100, (region_layout.x + region_layout.width / 2) * 100 / output_width)))
-        y_percent = round(max(0, min(100, (region_layout.y + region_layout.height / 2) * 100 / output_height)))
-    else:
-        x_percent = subtitle_style.position_x_percent
-        y_percent = subtitle_style.position_y_percent
+    # The detected region controls the cover and available layout space.
+    # Replacement captions use the configured position, including with OCR.
+    x_percent = subtitle_style.position_x_percent
+    y_percent = subtitle_style.position_y_percent
     return (
         subtitle_style.model_copy(
             update={
@@ -1224,7 +1228,8 @@ def resolve_subtitle_preview_layout(
         "italic": effective_style.italic,
         "uppercase": effective_style.uppercase,
         "shadow": effective_style.shadow,
-        "letterSpacing": effective_style.letter_spacing,
+        "letterSpacing": effective_style.spacing_pixels,
+        "wordSpacing": effective_style.word_spacing_pixels,
         "alignment": effective_style.alignment,
     }
 
@@ -1951,6 +1956,8 @@ def render_video(
                 abs(float(raw.get("shadow_offset_y", payload["shadow"]))),
             )),
             letter_spacing=float(raw.get("letter_spacing", payload.get("letter_spacing", 0))),
+            letter_spacing_em=float(raw.get("letter_spacing_em", payload.get("letter_spacing_em", 0))),
+            word_spacing_em=float(raw.get("word_spacing_em", payload.get("word_spacing_em", 0))),
             alignment=str(raw.get("alignment", payload.get("alignment", "center"))),
             position_x_percent=round(float(raw.get("position_x_percent", payload["position_x_percent"]))),
             position_y_percent=round(float(raw.get("position_y_percent", payload["position_y_percent"]))),

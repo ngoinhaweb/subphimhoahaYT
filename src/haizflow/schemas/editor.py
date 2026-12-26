@@ -67,6 +67,8 @@ class EditorTextStyle(BaseModel):
     uppercase: bool = False
     font_size: float = Field(default=60.0, ge=6, le=600)
     letter_spacing: float = Field(default=0.0, ge=-20, le=100)
+    letter_spacing_em: float = Field(default=0.0, ge=-0.5, le=1)
+    word_spacing_em: float = Field(default=0.0, ge=-0.5, le=1)
     line_spacing: float = Field(default=1.0, ge=0.5, le=4)
     alignment: Literal["left", "center", "right"] = "center"
     text_color: str = "#FFFFFF"
@@ -83,11 +85,22 @@ class EditorTextStyle(BaseModel):
     background_padding: float = Field(default=0.0, ge=0, le=100)
     background_radius: float = Field(default=0.0, ge=0, le=100)
     position_x_percent: float = Field(default=50.0, ge=0, le=100)
-    position_y_percent: float = Field(default=88.0, ge=0, le=100)
+    position_y_percent: float = Field(default=89.0, ge=0, le=100)
     max_width_percent: float = Field(default=72.0, ge=10, le=100)
     box_height_percent: float = Field(default=12.0, ge=2, le=100)
     max_lines: int = Field(default=3, ge=1, le=20)
     safe_area_percent: float = Field(default=5.0, ge=0, le=40)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_default_subtitle(cls, value):
+        if isinstance(value, dict) and value.get("target_type", "subtitle") == "subtitle" and "letter_spacing_em" not in value:
+            value = dict(value)
+            if value.get("style_id") == "subtitle-default" and not value.get("letter_spacing", 0):
+                value.update(letter_spacing_em=0.2, word_spacing_em=0.2)
+                if value.get("position_y_percent") in (80, 88, 96):
+                    value["position_y_percent"] = 89
+        return value
 
     @model_validator(mode="after")
     def bundled_subtitle_font(self):

@@ -204,9 +204,12 @@ Item {
                             font.italic: Boolean(textOverlay.styleData.italic)
                             font.capitalization: Boolean(textOverlay.styleData.uppercase)
                                 ? Font.AllUppercase : Font.MixedCase
-                            font.letterSpacing: Number(textOverlay.styleData.letter_spacing || 0)
+                            font.letterSpacing: (Number(textOverlay.styleData.letter_spacing || 0)
+                                + Number(textOverlay.styleData.letter_spacing_em || 0) * Number(textOverlay.styleData.font_size || 60))
                                 * canvas.height / Math.max(1,
                                     Number(overlay.modelData.referenceHeight || 1080))
+                            font.wordSpacing: Number(textOverlay.styleData.word_spacing_em || 0)
+                                * textOverlay.displayFontSize
                             lineHeightMode: Text.ProportionalHeight
                             lineHeight: Number(textOverlay.styleData.line_spacing || 1)
                             horizontalAlignment: String(textOverlay.styleData.alignment || "center") === "left"
