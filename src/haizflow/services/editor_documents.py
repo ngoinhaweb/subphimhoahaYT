@@ -6,6 +6,7 @@ import os
 import shutil
 import threading
 import uuid
+import wave
 from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
@@ -774,6 +775,65 @@ def refresh_sequence_duration(document: EditorDocument) -> None:
     document.sequence.duration_ms = max(source_end, clip_end)
 
 
+def prune_empty_generated_voice_layers(video) -> int:
+    """Remove only proven-empty generated timeline clips, keeping source files.
+
+    An ungenerated subtitle can have an empty placeholder by design. Preserve
+    it unless it has an explicitly empty generated audio asset.
+    """
+    document = load(video.video_id)
+    if document is None:
+        return 0
+    assets = {asset.asset_id: asset for asset in document.assets}
+    remove = set()
+    for clip in document.clips:
+        if (clip.track_id != "voice" or clip.kind != "voice" or not clip.segment_id
+                or clip.clip_id != f"voice-{clip.segment_id}"
+                or clip.asset_id != f"voice-asset-{clip.segment_id}"):
+            continue
+        asset = assets.get(clip.asset_id)
+        if not asset or not asset.path:
+            continue
+        try:
+            path = Path(asset.path)
+            size = path.stat().st_size
+            empty = size == 0
+            if not empty and path.suffix.lower() == ".wav":
+                with wave.open(str(path), "rb") as stream:
+                    empty = stream.getnframes() == 0
+                    if not empty and stream.getsampwidth() in (1, 2, 3, 4):
+                        silence = b"\x80" if stream.getsampwidth() == 1 else b"\x00"
+                        empty = True
+                        while block := stream.readframes(65536):
+                            if block.strip(silence):
+                                empty = False
+                                break
+            elif not empty and path.suffix.lower() in {".mp3", ".m4a", ".ogg", ".flac"}:
+                from haizflow.utils.audio import AudioSegment
+                from pydub.exceptions import CouldntDecodeError
+                try:
+                    decoded = AudioSegment.from_file(str(path))
+                    empty = not len(decoded) or decoded.rms == 0
+                except CouldntDecodeError:
+                    # A decode error does not prove that a clip is silent.
+                    continue
+            if empty:
+                remove.add(clip.clip_id)
+        except (OSError, EOFError, wave.Error):
+            # Missing/unreadable files may be temporarily unavailable.
+            continue
+    if not remove:
+        return 0
+    changed = document.model_copy(deep=True)
+    changed.clips = [clip for clip in changed.clips if clip.clip_id not in remove]
+    used = {clip.asset_id for clip in changed.clips}
+    removed_assets = {clip.asset_id for clip in document.clips if clip.clip_id in remove}
+    changed.assets = [asset for asset in changed.assets
+                      if asset.asset_id in used or asset.asset_id not in removed_assets]
+    save(video, changed)
+    return len(remove)
+
+
 def mark_voice_clips_ready(
     video,
     segments: list[dict],
@@ -805,7 +865,19 @@ def mark_voice_clips_ready(
             resolved_paths[segment_id] = clip_paths.get(segment_id) or clip_paths.get(
                 f"index:{index + 1}", ""
             )
-    did_change = False
+    # A previous empty generated layer may have been removed. Recreate it
+    # from the corresponding subtitle when a new voice result is ready.
+    existing_voice = {clip.segment_id for clip in changed.clips if clip.track_id == "voice"}
+    for subtitle in subtitle_clips:
+        sid = subtitle.segment_id
+        if sid in revision_by_segment and sid not in existing_voice and resolved_paths.get(sid):
+            changed.clips.append(EditorClip(
+                clip_id=f"voice-{sid}", track_id="voice", kind="voice", segment_id=sid,
+                name=subtitle.name, start_ms=subtitle.start_ms, duration_ms=subtitle.duration_ms,
+                source_out_ms=subtitle.duration_ms, enabled=False,
+            ))
+            existing_voice.add(sid)
+    did_change = len(changed.clips) != len(document.clips)
     for clip in changed.clips:
         if clip.track_id != "voice" or not clip.segment_id:
             continue

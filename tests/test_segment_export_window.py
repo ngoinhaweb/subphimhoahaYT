@@ -189,6 +189,9 @@ def test_real_audio_export_keeps_selected_tones_and_no_picture(tmp_path, monkeyp
     if cached:
         folder = manual_tools.manual_artifacts.artifact_directory(video.video_id, "audio_mix", signature)
         folder.mkdir(parents=True)
+        (folder / "complete.json").write_text(
+            json.dumps({"kind": "audio_mix", "signature": signature}), encoding="utf-8"
+        )
         monkeypatch.setattr(manual_tools.manual_artifacts, "resolve", lambda *args: {"resolved_outputs": {"audio": str(source)}})
         monkeypatch.setattr(manual_tools, "_compose_manual_audio", Mock(side_effect=AssertionError("Mix is already cached")))
     monkeypatch.setattr(manual_tools, "render_video", Mock(side_effect=AssertionError("WAV must not render video")))

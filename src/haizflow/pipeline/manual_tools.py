@@ -1744,6 +1744,11 @@ def _run_separation(video, reporter) -> None:
         manual_artifacts.activate(video.video_id, "separation", expected)
     outputs = cached["resolved_outputs"]
     _update_files(video.video_id, speech_audio=outputs["vocals"], background_audio=outputs["no_vocals"])
+    current = video_store.get_video(video.video_id) or video
+    if getattr(current, "project_type", "") == "manual":
+        removed = editor_documents.prune_empty_generated_voice_layers(current)
+        if removed:
+            video_store.log_to_video(video.video_id, f"Đã loại {removed} lớp giọng đọc rỗng khỏi timeline.")
 
 
 def _run_recognition(video, reporter) -> None:
@@ -2226,6 +2231,9 @@ def _run_voice(video, reporter) -> None:
         ready_segments = [item for index, item in enumerate(segments, 1)
                           if str(resolved_outputs.get(f"clip_{index}") or "")]
         editor_documents.mark_voice_clips_ready(current, ready_segments, clip_paths)
+        removed = editor_documents.prune_empty_generated_voice_layers(current)
+        if removed:
+            video_store.log_to_video(video.video_id, f"Đã loại {removed} lớp giọng đọc rỗng khỏi timeline.")
     if selection is not None:
         files = dict(current.files or {})
         files.pop("manual_voice_selection", None)

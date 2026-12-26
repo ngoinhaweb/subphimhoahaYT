@@ -258,6 +258,22 @@ def _trim_tempo_rounding(audio: AudioSegment, max_duration_ms: int) -> AudioSegm
     return audio
 
 
+def _resample_short_speech(audio: AudioSegment, target_ms: int) -> AudioSegment:
+    """Fallback when atempo cannot emit a very short waveform.
+
+    Resampling changes pitch, but retains the complete audible input. Never
+    substitute silence or discard a required line when the tempo filter fails.
+    """
+    if not len(audio.raw_data) or len(audio) <= 0:
+        return audio
+    # An impossible slot must not turn a spoken line into an inaudible click.
+    # Keep at least half the duration and let the mixer retain the overrun.
+    factor = min(2.0, max(1.0, len(audio) / max(1, target_ms)))
+    rate = max(audio.frame_rate, round(audio.frame_rate * factor))
+    fitted = audio._spawn(audio.raw_data, overrides={"frame_rate": rate}).set_frame_rate(audio.frame_rate)
+    return fitted if len(fitted.raw_data) and len(fitted) else audio
+
+
 def fit_tempo_to_duration(
     audio: AudioSegment,
     target_duration_ms: int,
@@ -320,11 +336,15 @@ def fit_tempo_to_duration(
             except (OSError, CouldntDecodeError):
                 if fitted is not None:
                     break
-                raise
-            if len(candidate) == 0:
+                candidate = None
+            if candidate is None or len(candidate) == 0 or (audio.rms > 0 and candidate.rms == 0):
                 if fitted is not None:
                     break
-                raise RuntimeError("FFmpeg speech tempo compression produced empty audio.")
+                if audio.rms > 0:
+                    log_to_video(video_id, "FFmpeg tempo returned empty audio; using speech resampling fallback.")
+                    fitted = _resample_short_speech(audio, target_duration_ms)
+                    break
+                return audio
             candidate = _trim_tempo_rounding(candidate, target_duration_ms)
             if fitted is None or len(candidate) < len(fitted):
                 fitted = candidate
@@ -665,10 +685,13 @@ def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, canc
         part_filename = f"voice_{idx:04d}.mp3"
         part_path = os.path.join(voice_parts_dir, part_filename)
         
-        if not os.path.exists(part_path) or os.path.getsize(part_path) == 0:
+        if not os.path.exists(part_path):
             if not require_voice_parts:
                 continue
             raise RuntimeError(f"Missing or empty generated voice segment {idx}: {part_filename}")
+        if os.path.getsize(part_path) == 0:
+            log_to_video(video_id, f"[{idx}/{total}] Bỏ qua lớp giọng đọc rỗng {part_filename}.")
+            continue
             
         start_ms = max(0, int(seg["start"] * 1000))
         
@@ -701,6 +724,9 @@ def _finish_audio_timeline(base_audio, segments, voice_parts_dir, video_id, canc
         try:
             check_cancellation(cancellation_id)
             tts_segment = AudioSegment.from_file(part_path)
+            if not len(tts_segment) or tts_segment.rms == 0:
+                log_to_video(video_id, f"[{idx}/{total}] Bỏ qua lớp giọng đọc không có tín hiệu {part_filename}.")
+                continue
             # Trim leading/trailing silence from the generated TTS audio to remove delay/gaps
             tts_segment = trim_silence(tts_segment)
             clip_volume = int(seg.get("_voice_volume_percent", tts_volume))
