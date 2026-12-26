@@ -1,6 +1,8 @@
 """Qt bridge for the standalone local LaMa workspace."""
 from pathlib import Path
 import threading
+import json
+import tempfile
 from PySide6.QtCore import QObject, Property, Signal, Slot, QThread
 from PySide6.QtWidgets import QFileDialog
 
@@ -9,9 +11,10 @@ class _Worker(QObject):
     progress = Signal(int, int)
     finished = Signal(str, bool)
 
-    def __init__(self, args, stop, pause):
+    def __init__(self, args, stop, pause, protect=False):
         super().__init__()
         self.args, self.stop, self.pause = args, stop, pause
+        self.protect = protect
 
     @Slot()
     def run(self):
@@ -21,7 +24,7 @@ class _Worker(QObject):
             from haizflow.pipeline.lama_removal import remove_video
             ResourcePackManager().verify_installed("model-lama-inpainting")
             remove_video(*self.args, models_dir() / "lama/lama_fp32.onnx",
-                         self.progress.emit, self.stop, self.pause)
+                         self.progress.emit, self.stop, self.pause, self.protect)
             self.finished.emit("Đã xuất video.", True)
         except InterruptedError:
             self.finished.emit("Đã hủy xử lý.", False)
@@ -47,6 +50,52 @@ class _SuggestWorker(QObject):
             self.finished.emit([], str(exc))
 
 
+class _WorkspaceWorker(QObject):
+    result = Signal(object)
+    finished = Signal(str, bool)
+
+    def __init__(self, kind, args, stop):
+        super().__init__()
+        self.kind, self.args, self.stop = kind, args, stop
+
+    @Slot()
+    def run(self):
+        try:
+            from haizflow.pipeline.cleanframe_regions import extract_mp3, read_frame, normalize_regions
+            if self.kind == "audio":
+                outputs, errors = [], []
+                for path in self.args:
+                    if self.stop.is_set(): break
+                    try: outputs.append(extract_mp3(path))
+                    except Exception as exc: errors.append(f"{Path(path).name}: {exc}")
+                self.result.emit({"kind": "audio", "outputs": outputs})
+                self.finished.emit(f"Đã xuất {len(outputs)} MP3." +
+                                   (" Lỗi: " + "; ".join(errors) if errors else ""), not errors)
+                return
+            source, seconds, mode, regions, protect, processed, target = self.args
+            frame = read_frame(source, seconds)
+            if processed:
+                from haizflow.core.paths import models_dir
+                from haizflow.services.resource_packs import ResourcePackManager
+                from haizflow.pipeline.lama_removal import LamaInpainter, region_box
+                from haizflow.pipeline.huaha_detector import detect_region
+                ResourcePackManager().verify_installed("model-lama-inpainting")
+                height, width = frame.shape[:2]
+                found = detect_region(frame) if mode == "sub" or protect else None
+                protected = region_box(found, width, height) if found and protect and mode == "watermark" else None
+                boxes = ([region_box(found, width, height)] if found else []) if mode == "sub" else [
+                    item["box"] for item in normalize_regions(regions, width, height, 1e12)
+                    if item["start"] <= seconds < item["end"]]
+                inpainter = LamaInpainter(models_dir() / "lama/lama_fp32.onnx")
+                for box in boxes: frame = inpainter.apply(frame, box, protected)
+            from PIL import Image
+            Image.fromarray(frame).save(target, "PNG")
+            self.result.emit({"kind": "preview", "path": target, "processed": processed})
+            self.finished.emit("Đã cập nhật xem trước.", True)
+        except Exception as exc:
+            self.finished.emit(str(exc), False)
+
+
 class LamaController(QObject):
     changed = Signal()
 
@@ -57,6 +106,13 @@ class LamaController(QObject):
         self._busy, self._paused, self._percent, self._message = False, False, 0, ""
         self._suggestions = []
         self._suggesting = False
+        self._duration = 0.0
+        self._preview_url = ""
+        self._original_url = ""
+        self._activity = ""
+        self._audio_outputs = []
+        self._preview_dir = tempfile.TemporaryDirectory(prefix="haiz-preview-")
+        self._preview_number = 0
 
     @Property(bool, notify=changed)
     def busy(self): return self._busy
@@ -70,6 +126,116 @@ class LamaController(QObject):
     def suggestions(self): return self._suggestions
     @Property(bool, notify=changed)
     def suggesting(self): return self._suggesting
+    @Property(float, notify=changed)
+    def duration(self): return self._duration
+    @Property(str, notify=changed)
+    def previewUrl(self): return self._preview_url
+    @Property(str, notify=changed)
+    def originalUrl(self): return self._original_url
+    @Property(str, notify=changed)
+    def activity(self): return self._activity
+    @Property("QVariantList", notify=changed)
+    def audioOutputs(self): return self._audio_outputs
+
+    @Slot(str, result=str)
+    def localPath(self, url):
+        from PySide6.QtCore import QUrl
+        return QUrl(url).toLocalFile()
+
+    @Slot(str, result=bool)
+    def loadSource(self, source):
+        if self._busy or not source: return False
+        try:
+            from haizflow.pipeline.cleanframe_regions import probe_media
+            data = probe_media(source)
+            if not any(s["codec_type"] == "video" for s in data["streams"]):
+                raise ValueError("Tệp không có video.")
+            self._duration = float(data["format"].get("duration") or 0)
+            if self._duration <= 0: raise ValueError("Không xác định được thời lượng.")
+            self._preview_url = ""
+            self._original_url = ""
+            self._message = "Đã mở video."
+            self.changed.emit()
+            return True
+        except Exception as exc:
+            self._message = str(exc); self.changed.emit(); return False
+
+    def _workspace_task(self, kind, args):
+        if self._busy: return False
+        self._stop.clear(); self._pause.clear()
+        self._busy, self._paused, self._activity = True, False, kind
+        self._message = "Đang trích xuất MP3…" if kind == "audio" else "Đang tạo xem trước…"
+        self._thread = QThread(self)
+        self._worker = _WorkspaceWorker(kind, args, self._stop)
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.result.connect(self._workspace_result)
+        self._worker.finished.connect(self._finish)
+        self._worker.finished.connect(self._thread.quit)
+        self._thread.finished.connect(self._worker.deleteLater)
+        self._thread.finished.connect(self._cleanup)
+        self._thread.start(); self.changed.emit()
+        return True
+
+    @Slot(object)
+    def _workspace_result(self, result):
+        if result["kind"] == "preview":
+            from PySide6.QtCore import QUrl
+            url = QUrl.fromLocalFile(result["path"]).toString()
+            if result["processed"]: self._preview_url = url
+            else: self._original_url = url
+        else:
+            self._audio_outputs = result["outputs"]
+        self.changed.emit()
+
+    @Slot(str, float, str, "QVariantList", bool, bool, result=bool)
+    def preview(self, source, seconds, mode, regions, protect, processed):
+        if self._busy or not source: return False
+        if processed: self._preview_url = ""
+        self._preview_number += 1
+        target = str(Path(self._preview_dir.name) / f"frame-{self._preview_number}.png")
+        return self._workspace_task("preview", (source, seconds, mode, regions, protect, processed, target))
+
+    @Slot(result="QVariantList")
+    def chooseVideos(self):
+        return QFileDialog.getOpenFileNames(None, "Chọn video MP4", "", "MP4 (*.mp4)")[0]
+
+    @Slot("QVariantList", result=bool)
+    def extractAudio(self, paths):
+        paths = list(dict.fromkeys(str(p) for p in paths if str(p).lower().endswith(".mp4")))
+        if not paths or self._busy: return False
+        self._audio_outputs = []
+        return self._workspace_task("audio", paths)
+
+    @Slot()
+    def openAudioFolder(self):
+        if self._audio_outputs:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self._audio_outputs[-1]).parent)))
+
+    @Slot("QVariantList", result=bool)
+    def saveRegions(self, regions):
+        path = QFileDialog.getSaveFileName(None, "Lưu mẫu vùng", "regions.json", "JSON (*.json)")[0]
+        if not path: return False
+        try:
+            Path(path).write_text(json.dumps(regions, ensure_ascii=False, indent=2), encoding="utf-8")
+            self._message = "Đã lưu mẫu vùng."
+        except OSError as exc: self._message = str(exc)
+        self.changed.emit()
+        return True
+
+    @Slot(result="QVariantList")
+    def loadRegions(self):
+        path = QFileDialog.getOpenFileName(None, "Mở mẫu vùng", "", "JSON (*.json)")[0]
+        if not path: return []
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(data, list) or not all(isinstance(x, dict) and len(x.get("box", [])) == 4 for x in data):
+                raise ValueError("Mẫu vùng không hợp lệ.")
+            return data
+        except (OSError, ValueError, TypeError) as exc:
+            self._message = str(exc); self.changed.emit(); return []
 
     @Slot()
     def clearSuggestions(self):
@@ -108,6 +274,14 @@ class LamaController(QObject):
         return QFileDialog.getSaveFileName(None, "Lưu video mới", str(path.with_name(path.stem + "-clean.mp4")),
                                            "MP4 (*.mp4)")[0]
 
+    @Slot(str, result=str)
+    def defaultOutput(self, source):
+        path = Path(source)
+        for i in range(10000):
+            candidate = path.with_name(path.stem + "-clean" + (f"-{i}" if i else "") + ".mp4")
+            if not candidate.exists(): return str(candidate)
+        return ""
+
     @Slot(result=bool)
     def ready(self):
         from haizflow.services.resource_packs import ResourcePackManager
@@ -115,6 +289,10 @@ class LamaController(QObject):
 
     @Slot(str, str, str, "QVariantList", result=bool)
     def start(self, source, destination, mode, region):
+        return self.startProtected(source, destination, mode, region, False)
+
+    @Slot(str, str, str, "QVariantList", bool, result=bool)
+    def startProtected(self, source, destination, mode, region, protect):
         if self._busy or not source or not destination: return False
         if not self.ready():
             self._message = "Hãy cài LaMa trong Cài đặt → Gói tài nguyên."
@@ -122,8 +300,9 @@ class LamaController(QObject):
             return False
         self._stop.clear(); self._pause.clear()
         self._busy, self._paused, self._percent, self._message = True, False, 0, "Đang xử lý"
+        self._activity = "render"
         self._thread = QThread(self)
-        self._worker = _Worker((source,destination,mode,list(region)), self._stop, self._pause)
+        self._worker = _Worker((source,destination,mode,list(region)), self._stop, self._pause, protect)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._progress)
@@ -137,7 +316,7 @@ class LamaController(QObject):
 
     @Slot(int, int)
     def _progress(self, frame, percent):
-        self._percent, self._message = percent, f"Đang xử lý · {frame} khung hình"
+        self._percent, self._message = percent, f"Đang xử lý · {frame} khung hình · {percent}%"
         self.changed.emit()
 
     @Slot(str, bool)
@@ -152,6 +331,7 @@ class LamaController(QObject):
         self._thread = self._worker = None
         self._busy, self._paused = False, False
         self._suggesting = False
+        self._activity = ""
         self.changed.emit()
 
     @Slot()

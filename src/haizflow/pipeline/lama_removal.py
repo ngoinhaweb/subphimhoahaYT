@@ -25,8 +25,7 @@ def suggest_regions(source, mode="logo"):
 
     Suggestions require review: static scenery can resemble an overlay.
     """
-    if mode == "watermark":
-        return _suggest_text_regions(source)
+    text_boxes = _suggest_text_regions(source) if mode == "watermark" else []
     import numpy as np
     from PIL import Image, ImageFilter
     from haizflow.pipeline.huaha_detector import _components
@@ -42,7 +41,7 @@ def suggest_regions(source, mode="logo"):
             gray = np.frombuffer(raw, dtype=np.uint8).reshape(180,320).astype("float32")
             gy, gx = np.gradient(gray)
             edges.append(np.hypot(gx, gy))
-    if len(edges) < 4: return []
+    if len(edges) < 4: return text_boxes
     stack = np.stack(edges)
     stable = (np.percentile(stack, 25, axis=0) > 12) & (np.median(stack,axis=0) > 17)
     joined = np.asarray(Image.fromarray(stable.astype("uint8")*255).filter(ImageFilter.MaxFilter(7))) > 0
@@ -54,7 +53,15 @@ def suggest_regions(source, mode="logo"):
             if density >= .08:
                 boxes.append((density*w*h, [round(x/3.2,2), round(y/1.8,2),
                                round(w/3.2,2), round(h/1.8,2)]))
-    return [box for _,box in sorted(boxes, reverse=True)[:8]]
+    result = list(text_boxes)
+    for _, box in sorted(boxes, reverse=True):
+        x, y, w, h = box
+        if any(max(0, min(x+w,a+c)-max(x,a)) * max(0, min(y+h,b+d)-max(y,b))
+               > .4 * min(w*h,c*d) for a,b,c,d in result):
+            continue
+        result.append(box)
+        if len(result) >= 8: break
+    return result[:8]
 
 
 def _suggest_text_regions(source):
@@ -110,7 +117,7 @@ class LamaInpainter:
         if len(self.inputs) != 2:
             raise RuntimeError("Hợp đồng đầu vào LaMa không hợp lệ.")
 
-    def apply(self, frame, box):
+    def apply(self, frame, box, protected=None):
         import numpy as np
         from PIL import Image
         height, width = frame.shape[:2]
@@ -129,6 +136,14 @@ class LamaInpainter:
         mx, my = ox+int((x-l)*scale), oy+int((y-t)*scale)
         mr, mb = ox+max(int((x-l)*scale)+1,round((r-l)*scale)), oy+max(int((y-t)*scale)+1,round((b-t)*scale))
         mask[my:mb,mx:mr] = 1
+        if protected:
+            px, py, pr, pb = protected
+            a, c = max(mx, ox + round((px-l)*scale)), min(mr, ox + round((pr-l)*scale))
+            d, e = max(my, oy + round((py-t)*scale)), min(mb, oy + round((pb-t)*scale))
+            if a < c and d < e:
+                mask[d:e, a:c] = 0
+        if not mask.any():
+            return frame
         image = np.ascontiguousarray(np.asarray(canvas,dtype=np.float32).transpose(2,0,1)[None]/255)
         inputs = {}
         for item in self.session.get_inputs():
@@ -138,14 +153,22 @@ class LamaInpainter:
         patch = Image.fromarray(np.clip(prediction,0,255).astype("uint8"))
         patch = patch.crop((ox,oy,ox+sw,oy+sh)).resize((cw,ch), Image.Resampling.BICUBIC)
         result = frame.copy()
-        result[y:b,x:r] = np.asarray(patch)[y-t:b-t,x-l:r-l]
+        replacement = np.asarray(patch)[y-t:b-t,x-l:r-l]
+        if protected:
+            px, py, pr, pb = protected
+            yy, xx = np.ogrid[y:b, x:r]
+            allowed = ~((xx >= px) & (xx < pr) & (yy >= py) & (yy < pb))
+            result[y:b,x:r][allowed] = replacement[allowed]
+        else:
+            result[y:b,x:r] = replacement
         return result
 
 
 def remove_video(source, destination, mode, region, model_path, progress=lambda *args: None,
-                 stop=None, pause=None):
+                 stop=None, pause=None, protect_subtitles=False):
     from haizflow.pipeline.huaha_masks import _frames
     from haizflow.pipeline.huaha_detector import detect_region
+    from haizflow.pipeline.cleanframe_regions import LocalTracker, normalize_regions
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination or destination.exists():
         raise ValueError("Hãy chọn tệp đầu ra mới để giữ nguyên video gốc.")
@@ -158,7 +181,13 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
     rate = Fraction(stream.get("avg_frame_rate") or "0/1")
     if rate <= 0: raise ValueError("Không xác định được tốc độ khung hình.")
     duration = float(data["format"].get("duration") or 0)
-    fixed = region_box(region, width, height) if mode != "sub" else None
+    if mode != "sub":
+        items = [region] if region and isinstance(region[0], (int, float)) else region
+        if not items: raise ValueError("Hãy chọn ít nhất một vùng cần xóa.")
+        regions = normalize_regions(items, width, height, duration)
+        trackers = [LocalTracker() if item["track"] else None for item in regions]
+    else:
+        regions, trackers = [], []
     inpainter = LamaInpainter(model_path)
     fd, tmp = tempfile.mkstemp(prefix=".lama-", suffix=".mp4", dir=destination.parent)
     os.close(fd)
@@ -177,12 +206,22 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
             while pause and pause.is_set():
                 if stop and stop.is_set(): raise InterruptedError("Đã hủy xử lý.")
                 time.sleep(.1)
+            boxes, protected = [], None
             if mode == "sub":
                 found = detect_region(frame)
-                box = region_box(found, width, height) if found else None
+                if found: boxes.append(region_box(found, width, height))
             else:
-                box = fixed
-            output = inpainter.apply(frame, box) if box else frame
+                if mode == "watermark" and protect_subtitles:
+                    found = detect_region(frame)
+                    protected = region_box(found, width, height) if found else None
+                seconds = index / float(rate)
+                for item, tracker in zip(regions, trackers):
+                    if item["start"] <= seconds < item["end"]:
+                        box = tracker.locate(frame, item["box"]) if tracker else item["box"]
+                        if box: boxes.append(box)
+            output = frame
+            for box in boxes:
+                output = inpainter.apply(output, box, protected)
             proc.stdin.write(output.tobytes())
             now = time.monotonic()
             if now-last_time > .3:

@@ -128,6 +128,12 @@ Rectangle {
             onClicked: root.toggleMenu(productsMenu, productsButton, menuWasOpenOnPress)
         }
 
+        TopBarMenuButton {
+            objectName: "removalNavigationButton"
+            text: qsTr("Xóa sub")
+            onClicked: root.lamaRequested()
+        }
+
         Item {
             Layout.fillWidth: true
         }
@@ -225,16 +231,11 @@ Rectangle {
     TopBarPopupMenu {
         id: productsMenu
         parent: Overlay.overlay
-        menuContentWidth: Math.max(shopItem.implicitWidth, lamaItem.implicitWidth)
+        menuContentWidth: shopItem.implicitWidth
         AppMenuItem {
             id: shopItem
             text: qsTr("Sản phẩm")
             onTriggered: root.productsRequested()
-        }
-        AppMenuItem {
-            id: lamaItem
-            text: qsTr("Xóa sub")
-            onTriggered: root.lamaRequested()
         }
     }
 
