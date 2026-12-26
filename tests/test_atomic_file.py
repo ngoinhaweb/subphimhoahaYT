@@ -34,7 +34,7 @@ def test_speaker_cache_temp_name_fits_legacy_windows_path_limit(tmp_path):
         atomic_file.atomic_json(target, {"speaker": "Tiếng Việt"})
     assert json.loads(target.read_text(encoding="utf-8")) == {"speaker": "Tiếng Việt"}
     assert len(temporary_paths) == 1
-    assert temporary_paths[0].parent == directory
+    assert temporary_paths[0].parent == atomic_file.filesystem_path(target).parent
     assert len(str(temporary_paths[0])) < 260
     assert list(directory.iterdir()) == [target]
 

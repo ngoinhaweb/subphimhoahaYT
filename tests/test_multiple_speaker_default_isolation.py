@@ -175,7 +175,7 @@ def test_edited_subtitle_subset_reuses_persisted_source_mapping_after_reopening(
           patch.object(omnivoice_tts, "synthesize_batch_to_mp3", side_effect=synthesize) as worker):
         tts.generate_voice_parts(str(translated_path), str(first_parts), "omnivoice:female", "fixture", provider=provider)
         original_items = {item["index"]: item for item in worker.call_args.args[0]}
-        cache = next(tmp_path.glob("speaker-map-*.json"))
+        cache = next(tmp_path.glob("sm-*.json"))
         original_cache = cache.read_bytes()
         old_audio = {index: (first_parts / f"voice_{index:04d}.mp3").read_bytes() for index in range(1, 5)}
         edited = [dict(item) for item in translated]

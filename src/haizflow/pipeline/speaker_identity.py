@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -12,7 +13,7 @@ from pathlib import Path
 from haizflow.config import MEDIA_PROCESS_TIMEOUT_SECONDS, MODELS_DIR, TMP_DIR
 from haizflow.pipeline.process_registry import check_cancellation, communicate_process
 from haizflow.utils.ffmpeg import _binary
-from haizflow.utils.atomic_file import atomic_json
+from haizflow.utils.atomic_file import atomic_json, filesystem_path
 
 from haizflow.core.bundled_models import MODEL_FILE, MODEL_SIZE, MODEL_SHA256, MODEL_REVISION, MODEL_URL as MODEL_URL
 IDENTITY_VERSION = "wespeaker-stable-target-voices-v10-abbreviation-boundaries"
@@ -806,6 +807,14 @@ def _valid_map(value, segments) -> bool:
     return True
 
 
+def _speaker_map_paths(audio_path: str, key: str) -> tuple[Path, Path]:
+    # Base32 preserves all 256 bits and remains unique on case-insensitive
+    # filesystems. The shorter prefix leaves room for Windows project paths.
+    encoded = base64.b32encode(bytes.fromhex(key)).decode("ascii").rstrip("=").lower()
+    parent = Path(audio_path).parent
+    return parent / f"sm-{encoded}.json", parent / f"speaker-map-{key}.json"
+
+
 def prepare_speakers(audio_path: str, segments: list[dict], video_id: str, progress=None) -> list[dict]:
     """Persist a source-bound map, independent of translated text and edits."""
     from haizflow.services.external_tasks import run_external_task
@@ -815,7 +824,7 @@ def prepare_speakers(audio_path: str, segments: list[dict], video_id: str, progr
     from haizflow.core.voice_profile_model import MODEL_FILE as PROFILE_FILE
     directory = model_root()
     profile_backend = "ecapa-q8" if (directory / PROFILE_FILE).is_file() else "pitch-fallback"
-    stat = Path(audio_path).stat()
+    stat = filesystem_path(audio_path).stat()
     key = hashlib.sha256(
         json.dumps(
             [IDENTITY_VERSION, profile_backend, str(Path(audio_path).resolve()), stat.st_size, stat.st_mtime_ns, segments],
@@ -823,13 +832,14 @@ def prepare_speakers(audio_path: str, segments: list[dict], video_id: str, progr
             ensure_ascii=False,
         ).encode()
     ).hexdigest()
-    path = Path(audio_path).parent / f"speaker-map-{key}.json"
-    try:
-        cached = json.loads(path.read_text(encoding="utf-8"))
-        if _valid_map(cached, segments):
-            return cached
-    except (OSError, ValueError, TypeError):
-        pass
+    path, legacy = _speaker_map_paths(audio_path, key)
+    for candidate in (path, legacy):
+        try:
+            cached = json.loads(filesystem_path(candidate).read_text(encoding="utf-8"))
+            if _valid_map(cached, segments):
+                return cached
+        except (OSError, ValueError, TypeError):
+            pass
     # A validated source-bound map is sufficient for subtitle-only edits.
     # Do not re-verify/load the model when only regenerated speech needs it.
     verify_model(directory)

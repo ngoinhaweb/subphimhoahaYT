@@ -9,11 +9,24 @@ import time
 from pathlib import Path
 
 
+def filesystem_path(path: str | Path) -> Path:
+    """Use the Win32 extended namespace for long local and UNC file paths."""
+    candidate = Path(path)
+    if os.name != "nt":
+        return candidate
+    absolute = os.path.abspath(candidate)
+    if absolute.startswith("\\\\?\\") or len(absolute) < 240:
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def replace_with_retry(source: str | Path, destination: str | Path) -> None:
     """Allow short-lived reader/antivirus locks, not permanent write failures."""
     for attempt in range(8):
         try:
-            os.replace(source, destination)
+            os.replace(filesystem_path(source), filesystem_path(destination))
             return
         except OSError as exc:
             transient = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in {5, 32, 33}
@@ -23,7 +36,7 @@ def replace_with_retry(source: str | Path, destination: str | Path) -> None:
 
 
 def atomic_json(path: str | Path, data, *, indent: int | None = None, ensure_ascii: bool = False) -> None:
-    destination = Path(path)
+    destination = filesystem_path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     # A hash-named destination can fit Windows MAX_PATH while a temp name
     # derived from it does not. Keep staging short and on the same filesystem.

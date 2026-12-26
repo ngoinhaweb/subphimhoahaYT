@@ -260,8 +260,8 @@ class SpeakerIdentityTests(unittest.TestCase):
                 self.assertEqual(task.call_args.kwargs["context"]["device"],
                                  task.call_args.args[2]["device"])
                 self.assertEqual(task.call_args.args[2]["device"], "cpu")
-                self.assertEqual(len(list(Path(directory).glob("speaker-map-*.json"))), 2)
-                for cache in Path(directory).glob("speaker-map-*.json"):
+                self.assertEqual(len(list(Path(directory).glob("sm-*.json"))), 2)
+                for cache in Path(directory).glob("sm-*.json"):
                     self.assertIsInstance(json.loads(cache.read_text(encoding="utf-8")), list)
             pool.release.assert_called_with({"speaker"})
 
@@ -277,7 +277,7 @@ class SpeakerIdentityTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid identity map"):
                     identity.prepare_speakers(str(audio), [{"start": 0, "end": 2, "text": "hello"}], "fixture")
             pool.return_value.release.assert_called_once_with({"speaker"})
-            self.assertFalse(list(Path(directory).glob("speaker-map-*.json")))
+            self.assertFalse(list(Path(directory).glob("sm-*.json")))
 
     def test_new_policy_recomputes_old_maps_then_reuses_unchanged_source_mapping(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -296,4 +296,4 @@ class SpeakerIdentityTests(unittest.TestCase):
                 self.assertEqual(task.call_count, 2)
                 self.assertEqual(identity.prepare_speakers(str(audio), segments, "fixture"), current)
                 self.assertEqual(task.call_count, 2)
-                self.assertEqual(len(list(Path(directory).glob("speaker-map-*.json"))), 2)
+                self.assertEqual(len(list(Path(directory).glob("sm-*.json"))), 2)

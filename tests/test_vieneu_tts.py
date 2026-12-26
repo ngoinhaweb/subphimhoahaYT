@@ -222,8 +222,8 @@ def test_multispeaker_long_path_reaches_synthesis_and_reuses_source_map(tmp_path
         tts.generate_voice_parts(str(subtitles), str(tmp_path), 'per-speaker', 'test', provider=provider)
         assert [item['voice'] for item in queued] == ['vieneu:Hải Đăng', 'vieneu:Trúc Ly']
         assert engine.call_count == 1
-        caches = list(directory.glob('speaker-map-*.json'))
-        assert len(caches) == 1 and len(str(caches[0])) == 257
+        caches = list(directory.glob('sm-*.json'))
+        assert len(caches) == 1 and len(str(caches[0])) < 250
         cached = json.loads(caches[0].read_text(encoding='utf-8'))
         assert [entry['speaker_voice'] for entry in cached] == ['omnivoice:male', 'omnivoice:bright']
         assert speaker_identity.prepare_speakers(str(wav), segments, 'test') == cached
