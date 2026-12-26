@@ -44,6 +44,8 @@ from haizflow.core.paths import (
 )
 from haizflow.core.storage_policy import MINIMUM_OPERATIONAL_FREE_BYTES
 from haizflow.core.resource_archive import ArchivePart, archive_matches, join_archive_parts, parse_archive_parts
+from haizflow.utils.atomic_file import replace_with_retry
+from haizflow.utils.windows_paths import filesystem_path
 from haizflow.services.model_bootstrap import (
     ModelAsset,
     ModelBootstrapCancelled,
@@ -1016,6 +1018,9 @@ class ResourcePackManager:
                 target = (destination / member.filename).resolve()
                 if not target.is_relative_to(destination):
                     raise ResourcePackError("Gói tài nguyên chứa đường dẫn không an toàn.")
+                # Validate the ordinary absolute path first. Windows can reject
+                # deeply nested license files even when the engine itself fits.
+                target = filesystem_path(target)
                 if member.is_dir():
                     target.mkdir(parents=True, exist_ok=True)
                     continue
@@ -1231,17 +1236,17 @@ class ResourcePackManager:
                 backup = target.parent / f".{definition.version}-{os.getpid()}.rollback"
                 if backup.exists():
                     shutil.rmtree(backup)
-                os.replace(target, backup)
-            os.replace(staging, target)
+                replace_with_retry(target, backup)
+            replace_with_retry(staging, target)
             if backup is not None:
-                shutil.rmtree(backup, ignore_errors=True)
+                shutil.rmtree(filesystem_path(backup), ignore_errors=True)
             # A successful smoke-tested promotion makes older engine versions
             # obsolete. Keep them until this point so any failure above leaves
             # the previous executable available for rollback.
             pack_root = target.parent
             for previous in pack_root.iterdir():
                 if previous != target and previous.is_dir() and not previous.name.startswith("."):
-                    shutil.rmtree(previous, ignore_errors=True)
+                    shutil.rmtree(filesystem_path(previous), ignore_errors=True)
             progress(
                 definition.pack_id,
                 ModelProgress("ready", definition.label, "Bộ xử lý đã sẵn sàng", asset.size, asset.size),
@@ -1251,13 +1256,13 @@ class ResourcePackManager:
             # restore it before propagating the error. Never replace a target
             # that already exists (another writer may have created it).
             if backup is not None and backup.exists() and not target.exists():
-                os.replace(backup, target)
+                replace_with_retry(backup, target)
             if isinstance(error, InterruptedError):
                 raise ModelBootstrapCancelled("Engine installation paused.") from error
             raise
         finally:
             if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
+                shutil.rmtree(filesystem_path(staging), ignore_errors=True)
             with self._lock:
                 self._active.discard(definition.pack_id)
                 self._cancel_events.pop(definition.pack_id, None)

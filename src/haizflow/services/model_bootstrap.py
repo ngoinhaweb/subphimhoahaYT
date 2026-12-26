@@ -21,6 +21,8 @@ from pathlib import Path
 
 import certifi
 
+from haizflow.utils.atomic_file import replace_with_retry
+
 from haizflow.core.model_integrity import (
     ALIGNMENT_MODEL_BASE_URL,
     ALIGNMENT_MODELS,
@@ -332,7 +334,7 @@ def _prepare_partial(destination: Path, asset: ModelAsset, *, cancel_event=None)
         return 0
     if partial_size == asset.size:
         if _sha256(partial, cancel_event=cancel_event) == asset.sha256:
-            os.replace(partial, destination)
+            replace_with_retry(partial, destination)
             return asset.size
         partial.unlink(missing_ok=True)
         return 0
@@ -495,7 +497,7 @@ def _download_asset(
             if digest.hexdigest() != asset.sha256:
                 partial.unlink(missing_ok=True)
                 raise ModelBootstrapError(f"{asset.label} failed SHA-256 verification.")
-            os.replace(partial, destination)
+            replace_with_retry(partial, destination)
             return
         except ModelBootstrapCancelled:
             # Pausing is intentionally resumable. The final destination is
