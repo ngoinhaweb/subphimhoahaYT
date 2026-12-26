@@ -181,11 +181,64 @@ class AudioTimelineIntegrityTests(unittest.TestCase):
 
         self.assertEqual(len(fitted), 1000)
 
-    def test_large_tempo_mismatch_is_not_silently_truncated(self):
-        audio = AudioSegment.silent(duration=1100, frame_rate=16000)
+    def test_short_slot_keeps_audible_tempo_overrun(self):
+        audio = Sine(440, sample_rate=16000).to_audio_segment(duration=68)
+        fitted = audio_timeline._trim_tempo_rounding(audio, 47)
+        self.assertEqual(len(fitted), 68)
+        self.assertEqual(fitted.raw_data, audio.raw_data)
 
-        with self.assertRaisesRegex(RuntimeError, "exceeding its 1000ms slot by 100ms"):
-            audio_timeline._trim_tempo_rounding(audio, 1000)
+    def test_silent_tempo_overrun_can_be_trimmed(self):
+        audio = (Sine(440, sample_rate=16000).to_audio_segment(duration=47)
+                 + AudioSegment.silent(duration=21, frame_rate=16000))
+        self.assertEqual(len(audio_timeline._trim_tempo_rounding(audio, 47)), 47)
+
+    def test_short_near_target_does_not_cut_speech(self):
+        audio = Sine(440, sample_rate=16000).to_audio_segment(duration=55)
+        with tempfile.TemporaryDirectory() as temporary:
+            fitted = audio_timeline.fit_tempo_to_duration(audio, 47, temporary, "video-1")
+        self.assertEqual(fitted.raw_data, audio.raw_data)
+
+    def test_overlay_continues_with_68ms_audio_in_47ms_slot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            voices = root / "voices"
+            voices.mkdir()
+            (voices / "voice_0001.mp3").write_bytes(b"mock voice")
+            segments = root / "segments.json"
+            segments.write_text('[{"start": 0, "end": 0.047}]', encoding="utf-8")
+            output = root / "mix.wav"
+            source = Sine(440, sample_rate=16000).to_audio_segment(duration=100)
+            tail = Sine(440, sample_rate=16000).to_audio_segment(duration=68)
+            with (
+                mock.patch.object(audio_timeline, "get_video_duration", return_value=1.0),
+                mock.patch.object(audio_timeline, "log_to_video"),
+                mock.patch.object(audio_timeline.AudioSegment, "from_file", return_value=source),
+                mock.patch.object(audio_timeline, "trim_silence", side_effect=lambda a: a),
+                mock.patch.object(audio_timeline, "compress_to_fit", return_value=tail) as compress,
+            ):
+                audio_timeline.build_audio_timeline(
+                    str(segments), str(voices), "source.mp4", str(output), "video-1",
+                    require_background_audio=False,
+                )
+            self.assertEqual(compress.call_args.args[1], 47)
+            mixed = AudioSegment.from_file(output)
+            self.assertEqual(len(mixed), 1000)
+            self.assertGreater(mixed[48:65].rms, 0)
+
+    def test_tempo_retry_keeps_best_result_if_second_pass_fails(self):
+        source = Sine(440, sample_rate=16000).to_audio_segment(duration=1000)
+        overrun = Sine(440, sample_rate=16000).to_audio_segment(duration=520)
+        processes = [mock.Mock(returncode=0), mock.Mock(returncode=1)]
+        with tempfile.TemporaryDirectory() as temporary:
+            with (
+                mock.patch.object(audio_timeline.subprocess, "Popen", side_effect=processes),
+                mock.patch.object(audio_timeline, "communicate_process", return_value=("", "error")),
+                mock.patch.object(audio_timeline, "check_cancellation"),
+                mock.patch.object(audio_timeline.AudioSegment, "from_file", return_value=overrun),
+                mock.patch.object(audio_timeline, "log_to_video"),
+            ):
+                fitted = audio_timeline.fit_tempo_to_duration(source, 500, temporary, "video-1")
+        self.assertEqual(fitted.raw_data, overrun.raw_data)
 
     def test_tempo_chain_supports_slowing_an_edited_subtitle_slot(self):
         self.assertEqual(

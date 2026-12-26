@@ -6,6 +6,7 @@ import tempfile
 import time
 
 import numpy as np
+from pydub.exceptions import CouldntDecodeError
 
 from haizflow.core.audio_automation import apply_fades, gain_curve
 from haizflow.core.audio_ducking import envelope as ducking_envelope
@@ -249,17 +250,12 @@ def _atempo_filters(speed_factor: float) -> str:
 
 
 def _trim_tempo_rounding(audio: AudioSegment, max_duration_ms: int) -> AudioSegment:
-    """Trim only FFmpeg's small resampling tail, never meaningful speech."""
-    overflow_ms = len(audio) - max_duration_ms
-    if overflow_ms <= 0:
+    """Remove a silent tempo tail, retaining audible speech for mixing."""
+    if len(audio) <= max_duration_ms:
         return audio
-    tolerance_ms = max(20, int(max_duration_ms * 0.05))
-    if overflow_ms > tolerance_ms:
-        raise RuntimeError(
-            f"FFmpeg tempo output is {len(audio)}ms, exceeding its "
-            f"{max_duration_ms}ms slot by {overflow_ms}ms."
-        )
-    return audio[:max_duration_ms]
+    if audio[max_duration_ms:].dBFS <= -50.0:
+        return audio[:max_duration_ms]
+    return audio
 
 
 def fit_tempo_to_duration(
@@ -281,7 +277,10 @@ def fit_tempo_to_duration(
     if speed_factor <= 1.0 and not allow_slowdown:
         return audio
     if abs(len(audio) - target_duration_ms) <= 12:
-        return audio[:target_duration_ms]
+        fitted = _trim_tempo_rounding(audio, target_duration_ms)
+        if len(fitted) > target_duration_ms:
+            log_to_video(video_id, f"Keeping {len(fitted) - target_duration_ms}ms of audible tail for mixing.")
+        return fitted
 
     input_handle, input_path = tempfile.mkstemp(prefix="tempo-input-", suffix=".wav", dir=temp_dir)
     os.close(input_handle)
@@ -290,30 +289,57 @@ def fit_tempo_to_duration(
     try:
         exported_audio = audio.export(input_path, format="wav")
         exported_audio.close()
-        process = subprocess.Popen(
-            [
-                _binary("ffmpeg"), "-y", "-v", "error", "-i", input_path,
-                "-filter:a", _atempo_filters(speed_factor),
-                "-ac", str(audio.channels), "-ar", str(audio.frame_rate), output_path,
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        _stdout, stderr = communicate_process(
-            video_id,
-            process,
-            label="FFmpeg speech tempo compression",
-            timeout_seconds=MEDIA_PROCESS_TIMEOUT_SECONDS,
-        )
-        if process.returncode != 0:
-            raise RuntimeError(f"FFmpeg speech tempo compression failed with exit code {process.returncode}: {stderr}")
-        check_cancellation(video_id)
-        fitted = AudioSegment.from_file(output_path)
-        fitted = _trim_tempo_rounding(fitted, target_duration_ms)
+        fitted = None
+        for attempt in range(2):
+            process = subprocess.Popen(
+                [
+                    _binary("ffmpeg"), "-y", "-v", "error", "-i", input_path,
+                    "-filter:a", _atempo_filters(speed_factor),
+                    "-ac", str(audio.channels), "-ar", str(audio.frame_rate), output_path,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            _stdout, stderr = communicate_process(
+                video_id,
+                process,
+                label="FFmpeg speech tempo compression",
+                timeout_seconds=MEDIA_PROCESS_TIMEOUT_SECONDS,
+            )
+            check_cancellation(video_id)
+            if process.returncode != 0:
+                if fitted is not None:
+                    break
+                raise RuntimeError(f"FFmpeg speech tempo compression failed with exit code {process.returncode}: {stderr}")
+            try:
+                candidate = AudioSegment.from_file(output_path)
+            except (OSError, CouldntDecodeError):
+                if fitted is not None:
+                    break
+                raise
+            if len(candidate) == 0:
+                if fitted is not None:
+                    break
+                raise RuntimeError("FFmpeg speech tempo compression produced empty audio.")
+            candidate = _trim_tempo_rounding(candidate, target_duration_ms)
+            if fitted is None or len(candidate) < len(fitted):
+                fitted = candidate
+            # Very short clips are sensitive to the atempo analysis window.
+            # Keep their tail rather than repeatedly accelerating them.
+            if (attempt or allow_slowdown or target_duration_ms < 100
+                    or len(fitted) <= target_duration_ms):
+                break
+            speed_factor *= len(fitted) / target_duration_ms * 1.02
+        if len(fitted) > target_duration_ms:
+            log_to_video(
+                video_id,
+                f"Keeping {len(fitted) - target_duration_ms}ms of audible tempo tail "
+                f"beyond the {target_duration_ms}ms slot for mixing.",
+            )
         if allow_slowdown and len(fitted) < target_duration_ms:
             fitted += AudioSegment.silent(
                 duration=target_duration_ms - len(fitted),
