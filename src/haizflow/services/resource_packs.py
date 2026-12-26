@@ -45,7 +45,7 @@ from haizflow.core.paths import (
 from haizflow.core.storage_policy import MINIMUM_OPERATIONAL_FREE_BYTES
 from haizflow.core.resource_archive import ArchivePart, archive_matches, join_archive_parts, parse_archive_parts
 from haizflow.utils.atomic_file import replace_with_retry
-from haizflow.utils.windows_paths import filesystem_path
+from haizflow.utils.windows_paths import executable_path, filesystem_path
 from haizflow.services.model_bootstrap import (
     ModelAsset,
     ModelBootstrapCancelled,
@@ -877,7 +877,7 @@ class ResourcePackManager:
             "{resource_root}": str(self.storage_root),
             "{engine_root}": str(root),
         }
-        resolved = [str(executable)]
+        resolved = [str(executable_path(executable))]
         for argument in command[1:]:
             for token, value in substitutions.items():
                 argument = argument.replace(token, value)
@@ -1074,7 +1074,7 @@ class ResourcePackManager:
                 "HAIZFLOW_SMOKE_TEST": "1",
             })
             process = subprocess.Popen(
-                [str(executable), *command[1:]],
+                [str(executable_path(executable)), *command[1:]],
                 cwd=staging, env=environment,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
