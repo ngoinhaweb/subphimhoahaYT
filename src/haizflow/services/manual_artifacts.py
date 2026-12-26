@@ -194,13 +194,35 @@ def artifact_id(kind: str, artifact_signature: str) -> str:
     return f"{kind}:{artifact_signature}"
 
 
-def artifact_directory(video_id: str, kind: str, artifact_signature: str) -> Path:
+def artifact_directory(video_id: str, kind: str, artifact_signature: str, *, for_write: bool = False) -> Path:
     if kind not in _CACHE_DIRECTORIES:
         raise ValueError(f"Unsupported Manual artifact kind: {kind}")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(artifact_signature)):
         raise ValueError("Unsafe artifact signature.")
     root = cache_root(video_id)
-    return owned_path(root / _CACHE_DIRECTORIES[kind] / artifact_signature, root)
+    parent = root / _CACHE_DIRECTORIES[kind]
+    # SHA-256 signatures used as directory names consume 64 characters of the
+    # Windows path budget. The complete signature remains in the marker and
+    # manifest. A 128-bit prefix is sufficient for naming, with an explicit
+    # marker check on publication to prevent replacing a colliding artifact.
+    if re.fullmatch(r"[0-9a-fA-F]{64}", artifact_signature):
+        compact = owned_path(parent / ("h-" + artifact_signature[:32].lower()), root)
+        if for_write:
+            return compact
+        legacy = owned_path(parent / artifact_signature, root)
+        if compact.exists():
+            # A different signature may share the shortened name. Never
+            # resolve or prune its directory on behalf of this signature.
+            try:
+                marker = json.loads((compact / "complete.json").read_text(encoding="utf-8"))
+                if (isinstance(marker, dict) and marker.get("kind") == kind
+                        and marker.get("signature") == artifact_signature):
+                    return compact
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                pass
+            return legacy
+        return legacy if legacy.exists() else compact
+    return owned_path(parent / artifact_signature, root)
 
 
 def create_staging_directory(video_id: str, kind: str) -> Path:
@@ -380,7 +402,7 @@ def publish(
 ) -> dict[str, Any]:
     """Atomically publish a complete cache directory and optionally activate it."""
     staging = Path(staging_directory).resolve()
-    final = artifact_directory(video_id, kind, artifact_signature).resolve()
+    final = artifact_directory(video_id, kind, artifact_signature, for_write=True).resolve()
     expected_parent = final.parent.resolve()
     if staging.parent != expected_parent or not staging.name.startswith(".partial-"):
         raise ValueError("Manual artifact staging directory is not owned by the target cache.")
@@ -424,6 +446,17 @@ def publish(
         with _manifest_lock(video_id), managed_storage_guard:
             if check_cancelled is not None:
                 check_cancelled()
+            if final.exists() and re.fullmatch(r"[0-9a-fA-F]{64}", artifact_signature):
+                # Never replace a different artifact that shares the short
+                # directory name. An unreadable marker also fails closed.
+                try:
+                    existing_marker = json.loads((final / "complete.json").read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise RuntimeError("Không thể xác minh thư mục cache hiện có.") from exc
+                if (not isinstance(existing_marker, dict)
+                        or existing_marker.get("kind") != kind
+                        or existing_marker.get("signature") != artifact_signature):
+                    raise RuntimeError("Tên thư mục cache trùng với kết quả khác.")
             existing_outputs = _validated_outputs(video_id, record) if final.exists() else None
             existing_valid = existing_outputs is not None and all(
                 _has_expected_digest(final / outputs[name], int(checksums[name]["size"]),

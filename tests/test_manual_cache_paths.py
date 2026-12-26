@@ -99,12 +99,14 @@ def test_separation_publishes_below_legacy_windows_path_limit(tmp_path, monkeypa
     if legacy_cache_exists:
         stage = manual_artifacts.create_staging_directory(video.video_id, "separation")
         paths = separate("source.wav", stage / "tracks", video.video_id)
-        manual_artifacts.publish(video.video_id, "separation", "b" * 64, stage,
+        old = manual_artifacts.publish(video.video_id, "separation", "b" * 64, stage,
                                  dict(zip(("vocals", "no_vocals"), (str(Path(path).relative_to(stage)) for path in paths))))
+        old_directory = Path(old["resolved_outputs"]["vocals"]).parents[3]
+        old_directory.rename(old_directory.parent / ("b" * 64))
     original_digest = manual_artifacts._has_expected_digest
     monkeypatch.setattr(manual_artifacts, "_has_expected_digest",
                         lambda path, size, digest: len(str(path)) < 260 and original_digest(path, size, digest))
-    legacy_output = manual_artifacts.artifact_directory(video.video_id, "separation", "b" * 64) / "tracks/955717e8/audio/no_vocals.wav"
+    legacy_output = manual_artifacts.cache_root(video.video_id) / "separation" / ("b" * 64) / "tracks/955717e8/audio/no_vocals.wav"
     assert len(str(legacy_output)) >= 260
 
     manual_tools._run_separation(video, SimpleNamespace(update=Mock()))
@@ -121,6 +123,41 @@ def test_separation_publishes_below_legacy_windows_path_limit(tmp_path, monkeypa
     assert extract.call_count == separate_mock.call_count == 1
     manual_artifacts.assert_root_idle(workspace)
     assert not list(workspace.rglob(".partial-*"))
+
+
+def test_long_source_cache_uses_compact_name_and_reads_legacy(tmp_path, monkeypatch):
+    workspace = tmp_path / ("x" * (153 - len(str(tmp_path)) - 1))
+    workspace.mkdir()
+    video = SimpleNamespace(video_id="compact", project_type="manual", active_artifacts={})
+    monkeypatch.setattr(manual_artifacts.video_store, "get_video_dir", lambda _: str(workspace))
+    monkeypatch.setattr(manual_artifacts.video_store, "get_video", lambda _: video)
+    monkeypatch.setattr(manual_artifacts.video_store, "update_video", lambda *a, **k: video)
+    signature = "299a8d5121df4e96a84ed8ab0842a35d9badc7f819c09cce1bd1804606f47982"
+    stage = manual_artifacts.create_staging_directory(video.video_id, "source_audio")
+    (stage / "audio.wav").write_bytes(b"source audio")
+    record = manual_artifacts.publish(video.video_id, "source_audio", signature, stage, {"audio": "audio.wav"})
+    directory = Path(record["resolved_outputs"]["audio"]).parent
+    assert len(str(directory / "complete.json")) < 260
+    assert manual_artifacts.resolve(video.video_id, "source_audio", signature)
+    # Simulate a pre-upgrade cache without moving any user data.
+    legacy = directory.parent / signature
+    directory.rename(legacy)
+    resolved = manual_artifacts.resolve(video.video_id, "source_audio", signature)
+    assert Path(resolved["resolved_outputs"]["audio"]).parent == legacy
+
+
+def test_compact_name_collision_cannot_replace_another_artifact(aliased_workspace):
+    _, _, video = aliased_workspace
+    first, second = "a" * 32 + "1" * 32, "a" * 32 + "2" * 32
+    stage = manual_artifacts.create_staging_directory(video.video_id, "source_audio")
+    (stage / "audio.wav").write_bytes(b"original")
+    original = manual_artifacts.publish(video.video_id, "source_audio", first, stage, {"audio": "audio.wav"})
+    stage = manual_artifacts.create_staging_directory(video.video_id, "source_audio")
+    (stage / "audio.wav").write_bytes(b"other")
+    with pytest.raises(RuntimeError, match="trùng"):
+        manual_artifacts.publish(video.video_id, "source_audio", second, stage, {"audio": "audio.wav"})
+    assert Path(original["resolved_outputs"]["audio"]).read_bytes() == b"original"
+    assert manual_artifacts.resolve(video.video_id, "source_audio", first)
 
 
 def test_legacy_nested_separation_cache_remains_readable(aliased_workspace):
