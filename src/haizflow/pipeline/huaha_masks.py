@@ -81,10 +81,37 @@ def _frames(path, width, height, rate):
         proc.wait()
 
 
+def _glyph_signature(frame, region):
+    """A local contrast mask for checking that the same glyphs remain visible."""
+    import numpy as np
+
+    height, width = frame.shape[:2]
+    x, y, w, h = region
+    left, top = max(0, int(width*x/100)), max(0, int(height*y/100))
+    right, bottom = min(width, round(width*(x+w)/100)), min(height, round(height*(y+h)/100))
+    crop = frame[top:bottom:2, left:right:2].astype(np.int16)
+    if crop.shape[0] < 5 or crop.shape[1] < 5:
+        return None
+    gray = (crop[:, :, 0] * 3 + crop[:, :, 1] * 6 + crop[:, :, 2]) // 10
+    center = gray[2:-2, 2:-2]
+    surround = (gray[:-4, 2:-2] + gray[4:, 2:-2] + gray[2:-2, :-4] + gray[2:-2, 4:]) // 4
+    signature = (center > 155) & (center - surround > 22)
+    return signature if np.count_nonzero(signature) >= 12 else None
+
+
+def _same_glyphs(reference, current):
+    import numpy as np
+
+    if reference is None or current is None or reference.shape != current.shape:
+        return False
+    union = np.count_nonzero(reference | current)
+    return bool(union and np.count_nonzero(reference & current) / union >= .82)
+
+
 def prepare_masks(video_id):
     import numpy as np
     from haizflow.pipeline.manual_tools import _video_input
-    from haizflow.pipeline.subtitle_ocr import _ocr_engine
+    from haizflow.pipeline.huaha_detector import detect_region
     from haizflow.pipeline.process_registry import check_cancellation
     from haizflow.services import video_store, subtitle_import
 
@@ -97,26 +124,34 @@ def prepare_masks(video_id):
     rate = _probe(source)
     path = Path(video_store.get_video_dir(video_id)) / "input" / "huaha-masks.json"
     state = Path(source).stat()
-    signature = [str(source), state.st_size, state.st_mtime_ns, str(rate), cues]
+    signature = ["visual-detector-v2", str(source), state.st_size, state.st_mtime_ns, str(rate), cues]
     try:
         cached = json.loads(path.read_text(encoding="utf-8"))
-        if cached.get("signature") == signature:
+        if cached.get("signature") == signature and (video.files or {}).get("huaha_masks"):
             return path
     except (OSError, ValueError):
         pass
     cues = sorted(cues, key=lambda c: float(c["start"]))
     masks, index = [], 0
-    engine = _ocr_engine()
+    reference, reference_region, reference_cue = None, None, -1
+    video_store.update_video(video_id, status="processing", step="huaha_masks", step_detail="Đang nhận diện vùng phụ đề")
     for frame_no, frame in enumerate(_frames(source, small_w, small_h, rate)):
         check_cancellation(video_id)
         t = float(Fraction(frame_no, 1) / rate)
+        if frame_no and frame_no % max(1, round(float(rate) * 10)) == 0:
+            video_store.update_video(video_id, step_detail=f"Đang nhận diện phụ đề · {int(t)} giây")
         while index < len(cues) and float(cues[index]["end"]) <= t:
             index += 1
         if index >= len(cues) or t < float(cues[index]["start"]):
             continue
-        # RapidOCR accepts a BGR ndarray. Copy to give it contiguous storage.
-        result = engine(np.ascontiguousarray(frame[:, :, ::-1]))
-        region = match_region(result, cues[index]["text"], small_w, small_h)
+        signature_now = (_glyph_signature(frame, reference_region)
+                         if reference_region is not None and reference_cue == index else None)
+        if _same_glyphs(reference, signature_now):
+            region = reference_region
+        else:
+            region = detect_region(frame)
+            reference_region, reference_cue = region, index
+            reference = _glyph_signature(frame, region) if region is not None else None
         if region is None:
             continue
         if masks and masks[-1]["end_frame"] == frame_no and masks[-1]["region"] == list(region):
@@ -124,7 +159,7 @@ def prepare_masks(video_id):
         else:
             masks.append({"start_frame": frame_no, "end_frame": frame_no + 1, "region": list(region)})
     if not masks:
-        raise ValueError("Không nhận diện được phụ đề gốc khớp SRT. Hãy kiểm tra OCR và phụ đề nguồn.")
+        raise ValueError("Không nhận diện được vùng chữ trong thời gian SRT. Hãy kiểm tra gói OCR và video nguồn.")
     atomic_json(path, {"signature": signature, "rate": str(rate), "masks": masks}, indent=None)
     video_store.update_video(video_id, files={**(video_store.get_video(video_id).files or {}),
                                               "huaha_masks": str(path)})

@@ -575,6 +575,7 @@ ApplicationWindow {
             onHomeRequested: root.navigate(root.routeHome)
             onUndoRequested: AppController.undoEdit()
             onRedoRequested: AppController.redoEdit()
+            onOpenExistingProjectRequested: AppController.browseExistingProject()
             onNewSingleProjectRequested: {
                 root.workspaceReturnRoute = root.routeSingleProjects;
                 projectSetupDialogLoader.invoke("openForType", ["single"]);

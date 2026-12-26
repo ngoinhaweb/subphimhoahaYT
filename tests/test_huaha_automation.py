@@ -43,7 +43,7 @@ def test_mask_requires_matching_visible_text_and_covers_two_lines():
 
 def test_masks_never_extend_into_frames_without_matching_subtitle(tmp_path, monkeypatch):
     import numpy as np
-    from haizflow.pipeline import huaha_masks, subtitle_ocr, manual_tools, process_registry
+    from haizflow.pipeline import huaha_masks, huaha_detector, manual_tools, process_registry
     from haizflow.services import video_store, subtitle_import
 
     source = tmp_path / "source.mp4"
@@ -58,11 +58,9 @@ def test_masks_never_extend_into_frames_without_matching_subtitle(tmp_path, monk
     monkeypatch.setattr(huaha_masks, "get_video_dimensions", lambda _: (100, 100))
     monkeypatch.setattr(huaha_masks, "_probe", lambda _: Fraction(2))
     monkeypatch.setattr(huaha_masks, "_frames", lambda *_: iter([np.zeros((100, 100, 3), dtype=np.uint8)] * 5))
-    visible = SimpleNamespace(boxes=[[(20, 70), (80, 70), (80, 76), (20, 76)]],
-                              txts=["你好"], scores=[.99])
-    empty = SimpleNamespace(boxes=[], txts=[], scores=[])
-    results = iter([visible, empty, visible, visible])
-    monkeypatch.setattr(subtitle_ocr, "_ocr_engine", lambda: lambda _: next(results))
+    visible = (20, 70, 60, 6)
+    results = iter([visible, None, visible, visible])
+    monkeypatch.setattr(huaha_detector, "detect_region", lambda _: next(results))
     monkeypatch.setattr(process_registry, "check_cancellation", lambda _: None)
     masks = json.loads(huaha_masks.prepare_masks("v").read_text())["masks"]
     assert [(m["start_frame"], m["end_frame"]) for m in masks] == [(0, 1), (2, 4)]
@@ -83,10 +81,12 @@ def test_workflow_orders_voice_before_bed_and_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(video_store, "update_video", lambda _, **kw: video.__dict__.update(kw))
     monkeypatch.setattr(video_store, "log_to_video", lambda *a, **kw: None)
     monkeypatch.setattr(workflow, "project_settings", lambda _: {
-        "video": str(tmp_path / "film.mp4"), "output_directory": str(tmp_path)})
+        "video": str(tmp_path / "film.mp4"), "subtitle": str(tmp_path / "sub.srt"), "output_directory": str(tmp_path)})
+    monkeypatch.setattr(manual_tools, "_video_input", lambda _: "film.mp4")
     monkeypatch.setattr(subtitle_import, "has_import", lambda _: True)
     monkeypatch.setattr(subtitle_import, "load_segments", lambda _: [{"text": "你好"}])
-    monkeypatch.setattr(subtitle_import, "detect_language", lambda _: "zh")
+    monkeypatch.setattr(subtitle_import, "detect_language", lambda _: "vi")
+    monkeypatch.setattr(workflow, "_import_subtitle_if_needed", lambda *a: True)
     monkeypatch.setattr(process_registry, "check_cancellation", lambda _: None)
     calls = []
     monkeypatch.setattr(manual_tools, "run_manual_tool_sync", lambda _, tool, **kw: calls.append(tool))
@@ -94,5 +94,5 @@ def test_workflow_orders_voice_before_bed_and_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(editor_documents, "replace_separated_source_audio_layer", lambda _: None)
     monkeypatch.setattr(workflow, "add_separated_bed", lambda _: calls.append("bed"))
     workflow.run("v")
-    assert calls == ["translation", "subtitle", "masks", "separation", "voice", "bed", "audio", "export"]
+    assert calls == ["masks", "separation", "voice", "bed", "audio", "export"]
     assert (tmp_path / "film-HoaHa.mp4").read_bytes() == b"video"

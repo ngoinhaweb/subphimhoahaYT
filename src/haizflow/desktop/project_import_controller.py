@@ -1468,6 +1468,10 @@ class ProjectImportController:
             QMessageBox.critical(None, "Cannot import video", str(exc))
             return False
         host._select_video(video)
+        from haizflow.services import huaha_automation
+        if huaha_automation.project_settings(host._selected_project_key):
+            video_store.update_video(video.video_id, manual_target_tool="huaha", status="pending", error=None)
+            host._enqueue_video(video.video_id)
         host.refreshVideos()
         return True
 

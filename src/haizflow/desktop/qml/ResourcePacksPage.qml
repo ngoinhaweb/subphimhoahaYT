@@ -130,6 +130,14 @@ Item {
                     }
                 }
 
+                StudioButton {
+                    text: qsTr("Dùng gói tài nguyên đã cài")
+                    iconName: "folder"
+                    variant: "secondary"
+                    enabled: !AppController.resourcePackBusy
+                    onClicked: AppController.browseExistingResourceStorage()
+                }
+
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.bottomMargin: Theme.space16

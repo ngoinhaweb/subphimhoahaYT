@@ -200,7 +200,7 @@ def parse_srt(data: bytes, *, duration_ms: int = 0) -> list[dict]:
         if duration_ms and end > duration_ms + 100:
             raise ValueError(f"Đoạn SRT {index} vượt quá thời lượng video nguồn.")
         previous_start = start
-        segments.append({"segment_id": f"srt-{digest}-{index}", "start": start / 1000,
+        segments.append({"segment_id": f"srt-{digest}-{index}", "source_index": cue.index if cue.index is not None else index, "start": start / 1000,
                          "end": end / 1000, "text": content, "timing_source": "imported-srt-v1"})
     return segments
 
@@ -226,6 +226,16 @@ def load_segments(video) -> list[dict]:
         raise ValueError("Không đọc được SRT trong dự án. Hãy nhập lại SRT.") from exc
     if not isinstance(payload, list) or not payload:
         raise ValueError("SRT trong dự án không có phụ đề.")
+    if any("source_index" not in item for item in payload):
+        # Older imports retained the exact SRT but did not store its cue numbers.
+        try:
+            raw = (path.parent / "source.srt").read_bytes()
+            original = parse_srt(raw)
+            if len(original) == len(payload):
+                for item, cue in zip(payload, original):
+                    item.setdefault("source_index", cue["source_index"])
+        except (OSError, ValueError):
+            pass
     return payload
 
 

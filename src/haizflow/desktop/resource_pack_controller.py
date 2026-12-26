@@ -917,6 +917,37 @@ class ResourcePackController(QObject):
 
         self.moveResourceStorage(selected)
 
+    @Slot()
+    def browseExistingResourceStorage(self) -> None:
+        if self.busy or self._host._processing_queue.has_work:
+            self._host.appAlertRequested.emit("Tài nguyên đang dùng", "Hãy chờ tác vụ hoàn tất.", "info")
+            return
+        selected = QFileDialog.getExistingDirectory(None, "Chọn thư mục runtime hoặc HaizFlowResources đã cài",
+            str(self.manager.storage_root.parent), QFileDialog.Option.ShowDirsOnly)
+        if not selected:
+            return
+        self._move_active = True
+
+        def attach():
+            warmup = getattr(self._host, "_smart_warmup", None)
+            try:
+                if warmup is not None:
+                    warmup.suspend_for_storage_move()
+                target = self.manager.use_existing_storage(Path(selected))
+                from haizflow.config import refresh_resource_paths
+                refresh_resource_paths()
+                self._events.put({"kind": "attached", "pack_id": "", "target": str(target),
+                                  "snapshot": self.manager.snapshot()})
+            except Exception as exc:
+                self._events.put({"kind": "move_error", "pack_id": "", "message": str(exc)})
+            finally:
+                if warmup is not None:
+                    warmup.resume_after_storage_move()
+
+        self._move_thread = threading.Thread(target=attach, name="resource-storage-attach", daemon=True)
+        self._move_thread.start()
+        self.changed.emit()
+
     def drain_events(self) -> None:
         changed = False
         while True:
@@ -930,7 +961,11 @@ class ResourcePackController(QObject):
             if kind in {"done", "removed", "discarded", "remove_error", "paused", "error"}:
                 if self._active_operation and self._active_operation[1] == pack_id:
                     self._operation_terminal_seen = True
-            if kind == "moved":
+            if kind == "attached":
+                self._move_active = False
+                self.model.apply_snapshot(event["snapshot"])
+                self._host.appAlertRequested.emit("Đã nhận gói tài nguyên", "Đang dùng tài nguyên tại " + event["target"], "info")
+            elif kind == "moved":
                 self._move_active = False
                 self._move_progress = 100
                 self._host.appAlertRequested.emit(

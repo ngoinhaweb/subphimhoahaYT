@@ -108,13 +108,14 @@ def generate_srt(
         if preserve_segment_boundaries:
             text = " ".join(str(segment.get("text") or "").split())
             start = float(segment.get("start", 0) or 0)
-            end = max(start + 0.1, float(segment.get("end", start) or start))
+            end = (float(segment["end"]) if "source_index" in segment
+                   else max(start + 0.1, float(segment.get("end", start) or start)))
             cues = [{"start": start, "end": end, "text": text}] if text else []
         else:
             cues = split_segment_into_cues(segment, max_chars_per_line)
         for cue in cues:
             subtitles.append(srt.Subtitle(
-                index=len(subtitles) + 1,
+                index=int(segment["source_index"]) if preserve_segment_boundaries and "source_index" in segment else len(subtitles) + 1,
                 start=datetime.timedelta(seconds=cue["start"]),
                 end=datetime.timedelta(seconds=cue["end"]),
                 content=cue["text"],
@@ -122,7 +123,8 @@ def generate_srt(
     if not subtitles:
         raise RuntimeError("Subtitle generation produced no timed cues.")
 
-    content = srt.compose(subtitles)
+    preserve_indices = preserve_segment_boundaries and all("source_index" in segment for segment in segments)
+    content = srt.compose(subtitles, reindex=not preserve_indices, strict=not preserve_indices)
     try:
         with open(output_srt_path, "r", encoding="utf-8") as existing:
             if existing.read() == content:

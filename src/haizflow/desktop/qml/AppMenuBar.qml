@@ -10,6 +10,7 @@ Rectangle {
 
     signal newSingleProjectRequested
     signal newHoaHaProjectRequested
+    signal openExistingProjectRequested
     signal manualProjectRequested
     signal newBatchProjectRequested
     signal newDownloadProjectRequested
@@ -266,11 +267,20 @@ Rectangle {
         parent: Overlay.overlay
         menuContentWidth: Math.max(
             newSingleProjectItem.implicitWidth,
+            openExistingProjectItem.implicitWidth,
             newHoaHaProjectItem.implicitWidth,
             newManualProjectItem.implicitWidth,
             newBatchProjectItem.implicitWidth,
             newDownloadProjectItem.implicitWidth,
             newPublishProjectItem.implicitWidth)
+
+        AppMenuItem {
+            id: openExistingProjectItem
+            text: qsTr("Mở dự án có sẵn")
+            onTriggered: root.openExistingProjectRequested()
+        }
+
+        MenuSeparator {}
 
         AppMenuItem {
             id: newSingleProjectItem

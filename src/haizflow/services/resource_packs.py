@@ -365,6 +365,37 @@ class ResourcePackManager:
         self._lock = threading.RLock()
         self._active: set[str] = set()
         self._cancel_events: dict[str, threading.Event] = {}
+        from haizflow.core.paths import is_frozen, runtime_overrides_allowed, app_data_dir
+        from haizflow.core.resource_locations import remember_location
+
+        if is_frozen() and not runtime_overrides_allowed():
+            root = self.storage_root
+            pointer = resource_storage_pointer_path()
+            if root != app_data_dir() and not pointer.exists():
+                try:
+                    pointer.parent.mkdir(parents=True, exist_ok=True)
+                    with pointer.open("x", encoding="utf-8") as stream:
+                        json.dump({"version": RESOURCE_STATE_VERSION, "path": str(root)}, stream)
+                except OSError:
+                    pass
+            remember_location(root)
+
+    def use_existing_storage(self, root: Path) -> Path:
+        """Attach an existing store without moving or deleting either store."""
+        from haizflow.core.resource_locations import resource_score, remember_location
+        from haizflow.update.filesystem import no_links
+        from haizflow.utils.atomic_file import atomic_json
+
+        root = root.expanduser().absolute()
+        no_links(root)
+        if not root.is_absolute() or str(root).startswith("\\\\") or not resource_score(root):
+            raise ResourcePackError("Không tìm thấy gói đã cài trong thư mục này.")
+        if self._active:
+            raise ResourcePackError("Hãy chờ tác vụ tài nguyên hoàn tất.")
+        root = root.resolve()
+        atomic_json(resource_storage_pointer_path(), {"version": RESOURCE_STATE_VERSION, "path": str(root)})
+        remember_location(root)
+        return root
 
     @staticmethod
     def _offline_root() -> Path:
@@ -957,6 +988,8 @@ class ResourcePackManager:
 
         with observe_verification(observe):
             self._install_checked(pack_id, progress, repair=repair)
+        from haizflow.core.resource_locations import remember_location
+        remember_location(self.storage_root)
 
     def _install_checked(self, pack_id: str, progress: Callable[[str, ModelProgress], None], *, repair: bool = False) -> None:
         definition = self.definitions[pack_id]
@@ -1436,6 +1469,8 @@ class ResourcePackManager:
         if target.is_relative_to(source) or source.is_relative_to(target):
             raise ResourcePackError("Hãy chọn một thư mục ngoài vị trí tài nguyên hiện tại.")
         no_links(target)
+        if target.is_dir() and any(target.iterdir()):
+            raise ResourcePackError("Thư mục đích đã có tài nguyên. Hãy chọn Dùng gói tài nguyên đã cài.")
         if target.exists() and (not target.is_dir() or any(
                 child.name not in {"models", "engines", "packages"} for child in target.iterdir())):
             raise ResourcePackError("Thư mục đích chứa dữ liệu khác. Hãy chọn vị trí trống.")
@@ -1515,7 +1550,6 @@ class ResourcePackManager:
                     {
                         "version": RESOURCE_STATE_VERSION,
                         "path": str(target),
-                        "cleanup_previous": str(source),
                     },
                     stream,
                     indent=2,
@@ -1524,6 +1558,8 @@ class ResourcePackManager:
                 os.fsync(stream.fileno())
             os.replace(temporary, pointer)
             temporary = None
+            from haizflow.core.resource_locations import remember_location
+            remember_location(target)
             if progress:
                 progress("switch", 1, 1)
             if backup is not None:

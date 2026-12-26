@@ -11,7 +11,7 @@ MARKER = ".haizflow-huaha.json"
 def discover(folder):
     root = Path(folder)
     videos = sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() == ".mp4")
-    subtitles = sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() == ".srt")
+    subtitles = sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in {".srt", ".str"})
     if len(videos) != 1 or len(subtitles) != 1:
         raise ValueError("Thư mục cần đúng một file MP4 và một file SRT.")
     return videos[0].resolve(), subtitles[0].resolve()
@@ -51,21 +51,30 @@ def preset(config):
     })
 
 
-def run(video_id, on_translation_published=None):
+def run(video_id, on_subtitle_published=None):
     from haizflow.pipeline import manual_tools
     from haizflow.services import video_store, subtitle_import
-    from haizflow.utils.ffmpeg import _binary, get_video_duration
+    from haizflow.utils.ffmpeg import _binary
     from haizflow.pipeline.process_registry import check_cancellation
 
     video = video_store.get_video(video_id)
     settings = project_settings(video.project_key) if video else None
     if not settings:
         raise ValueError("Không tìm thấy cấu hình dự án Hoa Hạ.")
+    video_store.update_video(video_id, status="manual_ready", manual_target_tool="",
+                             step="huaha_import", step_detail="Đang nhập phụ đề SRT")
+    video = video_store.get_video(video_id)
+    if not _import_subtitle_if_needed(video, settings["subtitle"], manual_tools._video_input(video)):
+        raise RuntimeError("Không thể nhập phụ đề SRT vào dự án.")
+    video = video_store.get_video(video_id)
+    video_store.log_to_video(video_id, "Đã nhập SRT trực tiếp, bỏ qua dịch phụ đề.")
+    if on_subtitle_published is not None:
+        on_subtitle_published(video_id)
     # Input extraction is owned by the project, never overwrite the input video.
     directory = Path(video_store.get_video_dir(video_id)) / "input"
     directory.mkdir(parents=True, exist_ok=True)
     mp3 = directory / "source-audio.mp3"
-    if not mp3.is_file():
+    if not mp3.is_file() or mp3.stat().st_size == 0:
         temporary = directory / "source-audio.part.mp3"
         try:
             subprocess.run([_binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i",
@@ -74,26 +83,15 @@ def run(video_id, on_translation_published=None):
             os.replace(temporary, mp3)
         finally:
             temporary.unlink(missing_ok=True)
-    video_store.update_video(video_id, status="manual_ready", manual_target_tool="")
     video = video_store.get_video(video_id)
-    if not subtitle_import.has_import(video):
-        subtitle_import.import_srt(video_id, settings["subtitle"],
-                                  duration_ms=round(get_video_duration(
-                                      manual_tools._video_input(video)) * 1000))
     video = video_store.get_video(video_id)
     video_store.update_video(video_id, files={**(video.files or {}), "huaha_source_mp3": str(mp3)})
-    from haizflow.services.subtitle_import import detect_language, load_segments
-    tools = ("translation", "subtitle") if detect_language(load_segments(video)) != "vi" else ("subtitle",)
-    for tool in tools:
-        check_cancellation(video_id)
-        manual_tools.run_manual_tool_sync(video_id, tool,
-            **({"on_translation_published": on_translation_published} if tool == "translation" else {}))
-        current = video_store.get_video(video_id)
-        if not current or current.status in {"failed", "error", "paused", "cancelled"}:
-            return
+    # import_srt already publishes the editable subtitle document. Never invoke
+    # recognition or translation for this preset.
+    from haizflow.services.subtitle_import import load_segments, detect_language
+    if detect_language(load_segments(video)) == "zh":
+        raise ValueError("SRT đang chứa tiếng Trung. Hãy chọn SRT tiếng Việt để tạo giọng VieNeu; dự án không tự dịch.")
     check_cancellation(video_id)
-    # Importing a Chinese SRT may temporarily select a multilingual voice.
-    # The translated Vietnamese output always uses the requested preset.
     video_store.update_video(video_id, tts_provider="vieneu-gpu", tts_voice="vieneu:Hải Đăng",
                              speaker_mode="multiple", subtitle_language="vi")
     from haizflow.pipeline.huaha_masks import prepare_masks
@@ -133,6 +131,24 @@ def run(video_id, on_translation_published=None):
             destination.unlink(missing_ok=True)
             raise
     video_store.log_to_video(video_id, f"Đã lưu video Hoa Hạ: {destination}")
+
+
+def _import_subtitle_if_needed(video, path, source):
+    """Reuse an intact project copy only when it matches the selected SRT."""
+    from haizflow.services import subtitle_import
+    from haizflow.utils.ffmpeg import get_video_duration
+
+    record = (video.files or {}).get("imported_source_srt") or {}
+    try:
+        subtitle_import.load_segments(video)  # Also verifies the source identity.
+        saved = Path(record["segments"]).parent / "source.srt"
+        if saved.read_bytes() == Path(path).read_bytes():
+            return True
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    subtitle_import.import_srt(video.video_id, path,
+                               duration_ms=round(get_video_duration(source) * 1000), language="vi")
+    return True
 
 
 def add_separated_bed(video):

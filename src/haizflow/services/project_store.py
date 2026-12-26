@@ -29,6 +29,7 @@ PROJECT_METADATA_TYPE = "haizflow.project"
 
 _INDEX_LOCK = threading.RLock()
 _DELETION_LOCK = threading.RLock()
+_PORTABLE_RECOVERY_DONE = False
 _WINDOWS_INVALID_NAME_CHARACTERS = frozenset('<>:"/\\|?*')
 _WINDOWS_RESERVED_NAMES = {
     "CON",
@@ -557,6 +558,10 @@ def _known_project_directories() -> list[str]:
             directories.update(os.path.abspath(str(item)) for item in saved if str(item).strip())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         pass
+    from haizflow.core.paths import install_root, is_frozen, runtime_overrides_allowed
+    if is_frozen() and not runtime_overrides_allowed():
+        from haizflow.core.resource_locations import portable_project_directories
+        directories.update(portable_project_directories(install_root()))
     return sorted(directories, key=str.lower)
 
 
@@ -572,6 +577,31 @@ def _load_manifest(manifest_path: Path) -> dict[str, Any]:
     if migrated:
         _write_migration_backup(str(manifest_path), raw)
         _write_json_atomic(str(manifest_path), record)
+    return record
+
+
+def register_existing_project(directory: str) -> dict[str, Any]:
+    """Register an existing manifest without copying or recreating project media."""
+    folder = Path(directory).expanduser().resolve()
+    manifest = folder / PROJECT_MANIFEST_NAME
+    if not manifest.is_file():
+        matches = [p / PROJECT_MANIFEST_NAME for p in folder.iterdir()
+                   if p.is_dir() and (p / PROJECT_MANIFEST_NAME).is_file()]
+        if len(matches) != 1:
+            raise ProjectMetadataError("Chọn thư mục chứa một dự án HaizFlow hiện có.")
+        manifest = matches[0]
+    record = _load_manifest(manifest)
+    with _index_guard():
+        records = _load_index()
+        existing = next((item for item in records if item["key"] == record["key"]), None)
+        if existing:
+            if os.path.normcase(_record_root(existing)) != os.path.normcase(_record_root(record)):
+                raise ProjectMetadataError("Dự án này đã được đăng ký ở vị trí khác.")
+            return existing
+        merged = _merge_recovered_records(records, [record])
+        if not any(item["key"] == record["key"] for item in merged):
+            raise ProjectMetadataError("Thư mục dự án đã được đăng ký cho dự án khác.")
+        _save_index(merged)
     return record
 
 
@@ -633,6 +663,7 @@ def _migrate_registered_manifests(records: list[dict[str, Any]]) -> None:
 
 
 def _load_index() -> list[dict[str, Any]]:
+    global _PORTABLE_RECOVERY_DONE
     primary_existed = os.path.exists(PROJECT_INDEX_PATH)
     if primary_existed:
         try:
@@ -642,6 +673,15 @@ def _load_index() -> list[dict[str, Any]]:
                 _save_index(records)
             else:
                 _remember_project_directories(records)
+            from haizflow.core.paths import is_frozen, runtime_overrides_allowed
+            if not _PORTABLE_RECOVERY_DONE and is_frozen() and not runtime_overrides_allowed():
+                recovered = _rebuild_index_from_manifests()
+                known = {record["key"] for record in records}
+                additions = [record for record in recovered if record["key"] not in known]
+                if additions:
+                    records = _merge_recovered_records(records, additions)
+                    _save_index(records)
+                _PORTABLE_RECOVERY_DONE = True
             _migrate_registered_manifests(records)
             return records
         except UnsupportedProjectSchemaError:

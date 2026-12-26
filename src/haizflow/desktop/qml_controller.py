@@ -4220,6 +4220,10 @@ class HaizFlowController(QObject):
     def browseAndMoveResourceStorage(self):
         self._resource_packs.browseAndMoveResourceStorage()
 
+    @Slot()
+    def browseExistingResourceStorage(self):
+        self._resource_packs.browseExistingResourceStorage()
+
     @staticmethod
     def _settings_delegate_for(host):
         return getattr(host, "_settings_controller", None) or SettingsController(host)
@@ -7942,6 +7946,21 @@ class HaizFlowController(QObject):
         if not project:
             return False
         return HaizFlowController._project_commands_for(self).delete_project_summary(project)
+
+    @Slot(result=bool)
+    def browseExistingProject(self):
+        from PySide6.QtWidgets import QFileDialog
+        selected = QFileDialog.getExistingDirectory(None, "Chọn thư mục dự án HaizFlow hiện có")
+        if not selected:
+            return False
+        try:
+            project = project_store.register_existing_project(selected)
+            self.refreshVideos()
+            project = {**project, "videos": [v for v in video_store.list_videos() if v.project_key == project["key"]]}
+            return self._select_project_summary(project)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.appAlertRequested.emit("Không mở được dự án", str(exc), "warning")
+            return False
 
     @Slot(int, str, result=bool)
     def selectProjectInMode(self, row: int, project_type: str):

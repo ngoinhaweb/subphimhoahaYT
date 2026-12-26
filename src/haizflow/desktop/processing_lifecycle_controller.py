@@ -164,6 +164,10 @@ class ProcessingLifecycleController:
         self._host._log_queue.put(f"__TRANSLATION_PUBLISHED__:{video_id}")
         self._wake_ui()
 
+    def on_huaha_subtitle_published(self, video_id: str) -> None:
+        self._host._log_queue.put(f"__HUAHA_SUBTITLE_PUBLISHED__:{video_id}")
+        self._wake_ui()
+
     @staticmethod
     def _translation_preview_key(video):
         if (video is not None and getattr(video, "status", "") == "manual_ready"
@@ -173,12 +177,12 @@ class ProcessingLifecycleController:
                 return video.video_id, str(transcript)
         return None
 
-    def _reconcile_manual_preview(self, video, *, translation: bool = False) -> bool:
+    def _reconcile_manual_preview(self, video, *, translation: bool = False, published: bool = False) -> bool:
         host = self._host
         if (video is None or video.video_id != str(host._selected_video_id or "")
                 or getattr(video, "project_type", "") != "manual"
-                or getattr(video, "status", "") not in {"manual_ready", "done"}
-                or getattr(video, "manual_target_tool", "")
+                or (not published and getattr(video, "status", "") not in {"manual_ready", "done"})
+                or (not published and getattr(video, "manual_target_tool", ""))
                 or getattr(host, "_manual_editor_document", None) is None):
             return False
         try:
@@ -343,7 +347,7 @@ class ProcessingLifecycleController:
                 if target_tool:
                     if target_tool == "huaha":
                         from haizflow.services.huaha_automation import run
-                        run(video_id, self.on_translation_published)
+                        run(video_id, self.on_huaha_subtitle_published)
                         return
                     from haizflow.pipeline.manual_tools import run_manual_tool_sync
 
@@ -426,6 +430,12 @@ class ProcessingLifecycleController:
                 host.processingChanged.emit()
                 host._refresh_batch_model()
                 host.batchChanged.emit()
+            elif item.startswith("__HUAHA_SUBTITLE_PUBLISHED__:"):
+                video_id = item.partition(":")[2]
+                if video_id == str(host._selected_video_id or ""):
+                    if self._reconcile_manual_preview(video_store.get_video(video_id), published=True):
+                        host.selectedVideoChanged.emit()
+                        host.manualToolPreviewReady.emit(video_id)
             elif item.startswith("__TRANSLATION_PUBLISHED__:"):
                 video_id = item.partition(":")[2]
                 if video_id == str(host._selected_video_id or ""):

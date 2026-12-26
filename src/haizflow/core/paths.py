@@ -180,6 +180,10 @@ def resource_storage_dir() -> Path:
             return candidate.resolve()
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass
+    if is_frozen() and not runtime_overrides_allowed():
+        from haizflow.core.resource_locations import discover_resource_store
+
+        return discover_resource_store(install_root(), app_data_dir())
     return app_data_dir()
 
 
