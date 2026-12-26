@@ -219,7 +219,7 @@ def test_a_preexisting_error_record_is_not_a_preexisting_successful_output(video
 
 
 def test_transient_temp_cleanup_failure_has_evidence_and_can_retry(video_factory, monkeypatch):
-    video = video_factory()
+    video = video_factory("single")
     processing_runs.begin(video.video_id)
     run = processing_runs._get(video.video_id)
     generated = Path(video_store.get_video_dir(video.video_id)) / 'temp' / 'generated.tmp'
@@ -237,6 +237,34 @@ def test_transient_temp_cleanup_failure_has_evidence_and_can_retry(video_factory
     assert run['cleanup_error']['type'] == 'PermissionError'
     assert processing_runs.rollback(run)
     assert not generated.exists()
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_manual_separation_retry_preserves_locked_editor_preview(video_factory, monkeypatch, reopen):
+    video = video_factory()
+    video_store.update_video(video.video_id, manual_target_tool="separation")
+    previous = processing_runs.begin(video.video_id)
+    preview = Path(video_store.get_video_dir(video.video_id)) / "temp" / "manual-preview-pcm" / "preview.pcm"
+    preview.parent.mkdir(parents=True)
+    preview.write_bytes(b"editor-owned preview")
+    previous.update(state="discarding", discard=True,
+                    cleanup_error={"phase": "temporary_files", "type": "PermissionError", "winerror": 32})
+    processing_runs._save(previous)
+    if reopen:
+        monkeypatch.setattr(processing_runs, "_RUNS", {})
+        monkeypatch.setattr(processing_runs, "_CHECKED", set())
+    original = Path.unlink
+    def locked(path, *args, **kwargs):
+        if path == preview:
+            raise PermissionError(13, "fixture sharing violation")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "unlink", locked)
+    video_store.update_video(video.video_id, status="processing", manual_target_tool="separation")
+    retry = processing_runs.begin(video.video_id)
+    assert retry["id"] != previous["id"]
+    assert preview.read_bytes() == b"editor-owned preview"
+    video_store.update_video(video.video_id, status="manual_ready")
+    processing_runs.finish(video.video_id)
 
 
 @pytest.mark.parametrize('reopen', [False, True])

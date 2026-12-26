@@ -235,7 +235,11 @@ def begin(video_id, *, resuming=False):
         _RUNS[video_id] = run
         _CURRENT.run = run
         temporary = owned_path(root / "temp", root)
-        if temporary.exists():
+        # Manual tools publish their outputs to the immutable artifact store.
+        # The shared temp tree also contains independently owned editor previews
+        # and legacy inputs. A snapshot cannot establish ownership of files
+        # created later by the editor, so never use it to delete manual temp.
+        if temporary.exists() and video.project_type != "manual":
             safe_tree(temporary)
             run["temp_files"] = [str(path.relative_to(temporary)) for path in temporary.rglob("*") if path.is_file()]
         # Auto uses mutable legacy temp files. Only cancellable export runs
@@ -307,7 +311,10 @@ def rollback(run, *, defer_cache_cleanup=False):
         temporary = owned_path(root / "temp", root)
         run.pop("cleanup_error", None)
         try:
-            if temporary.exists():
+            # A manual preview may still hold a Windows file handle here. It
+            # belongs to the editor, and can have appeared after begin(). Keep
+            # the shared tree intact; run-owned artifacts are retired below.
+            if temporary.exists() and video.project_type != "manual":
                 safe_tree(temporary)
                 baseline = set(run["temp_files"])
                 for path in temporary.rglob("*"):
