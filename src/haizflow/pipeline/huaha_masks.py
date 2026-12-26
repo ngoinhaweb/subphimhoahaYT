@@ -111,6 +111,11 @@ def _same_glyphs(reference, current):
     return bool(union and np.count_nonzero(reference & current) / union >= .82)
 
 
+def _clock(seconds):
+    minutes, seconds = divmod(max(0, round(seconds)), 60)
+    return f"{minutes}:{seconds:02d}"
+
+
 def prepare_masks(video_id):
     import numpy as np
     from haizflow.pipeline.manual_tools import _video_input
@@ -160,9 +165,13 @@ def prepare_masks(video_id):
             elapsed_video = max(0.0, t - float(Fraction(resume_frame, 1) / rate))
             eta = ((duration - t) * (now - started) / elapsed_video
                    if elapsed_video > 1 else None)
+            speed = elapsed_video / max(.001, now - started)
+            detail = f"Đang nhận diện phụ đề · {_clock(t)} / {_clock(duration)}"
+            if eta is not None:
+                detail += f" · {speed:.1f}× · còn ~{_clock(eta)}"
             video_store.update_video(video_id, progress=min(99, max(0, int(100*t/duration))),
                 estimated_remaining_seconds=max(0, round(eta)) if eta is not None else None,
-                step_detail=f"Đang nhận diện phụ đề · {int(t)} / {int(duration)} giây")
+                step_detail=detail)
             last_update = now
         if frame_no - last_checkpoint >= max(1, round(float(rate) * 30)):
             atomic_json(checkpoint, {"signature": signature, "next_frame": frame_no, "masks": masks}, indent=None)
