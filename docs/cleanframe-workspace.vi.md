@@ -1,13 +1,13 @@
 # Không gian Xóa sub
 
-Mở **Xóa sub** trên thanh menu, cạnh **Sản phẩm**. Các tab gồm **Xóa sub Hoa Hạ**, **Xóa logo**, **Xóa watermark** và **Trích xuất MP3**.
+Mở **Xóa sub** trên thanh menu, cạnh **Sản phẩm**. Công cụ mở thành trang trong cửa sổ HaizFlow. Các tab gồm **Xóa sub Hoa Hạ**, **Xóa logo**, **Xóa watermark** và **Trích xuất MP3**. Khi chuyển trang rồi quay lại, phiên làm việc đang mở vẫn được giữ trong ứng dụng.
 
 ## Xóa trên video
 
 1. Chọn video hoặc thả MP4 vào vùng nhận tệp.
-2. Với phụ đề Hoa Hạ, bộ nhận diện chữ cục bộ tìm vùng phụ đề theo khung hình. Với logo và watermark, ứng dụng tìm các vùng nghi là lớp phủ và thêm vào danh sách.
-3. Kiểm tra từng vùng trên ảnh xem trước. Kéo vùng hoặc góc dưới phải để điều chỉnh. Có thể thêm, xóa, đặt thời gian và bật theo dõi chuyển động cho từng vùng. Mẫu vùng có thể lưu và mở lại bằng JSON.
-4. Chọn **So sánh kết quả** để xem một khung hình qua LaMa. Thanh trượt thay đổi tỷ lệ ảnh trước và sau.
+2. Với phụ đề Hoa Hạ, bộ nhận diện chữ cục bộ đánh dấu vùng trên khung xem trước và tìm vùng theo từng khung khi xuất. Với logo và watermark, ứng dụng tìm các vùng nghi là lớp phủ và thêm vào danh sách.
+3. Kiểm tra từng vùng trên ảnh xem trước. Kéo trên ảnh để vẽ vùng mới, kéo vùng hoặc góc dưới phải để điều chỉnh. Có thể thêm, xóa, đặt thời gian và bật theo dõi chuyển động cho từng vùng. Dải thời gian hiển thị khoảng áp dụng của các vùng. Mẫu vùng có thể lưu và mở lại bằng JSON.
+4. Chọn **So sánh kết quả** để xem một khung hình qua LaMa. Kéo vạch giữa ảnh để thay đổi tỷ lệ ảnh trước và sau.
 5. Chọn đường dẫn đầu ra và **Bắt đầu xóa**. Có thể tạm dừng hoặc hủy. Video nguồn được giữ nguyên.
 
 Với watermark, tùy chọn bảo vệ phụ đề loại vùng phụ đề được nhận diện khỏi mặt nạ xóa. Nhận diện có thể bỏ sót hoặc nhầm cảnh tĩnh thành lớp phủ. Hãy xem lại các vùng trước khi xuất. Theo dõi dựa trên đối sánh mẫu trong phạm vi gần và bỏ qua khung hình có độ tin cậy thấp. Khi cảnh thay đổi lớn hoặc logo biến dạng, hãy chia khoảng thời gian và đặt thêm vùng.

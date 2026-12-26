@@ -43,7 +43,8 @@ StackLayout {
             "api-keys": 13,
             "packages": 13,
             "mcp": 13,
-            "media-library": 14
+            "media-library": 14,
+            "removal-workspace": 15
         };
         return routes[route] === undefined ? 0 : routes[route];
     }
@@ -373,6 +374,22 @@ StackLayout {
         active: root.currentRoute === "media-library"
         asynchronous: true
         sourceComponent: Component { MediaLibraryPage {} }
+    }
+
+    Loader {
+        id: removalLoader
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.margins: 0
+        property bool visited: false
+        active: root.currentRoute === "removal-workspace" || visited
+        asynchronous: true
+        onLoaded: visited = true
+        sourceComponent: Component {
+            RemovalWorkspace {
+                onPackagesRequested: root.navigateRequested("packages")
+            }
+        }
     }
 
 }

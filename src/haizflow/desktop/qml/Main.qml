@@ -39,6 +39,7 @@ ApplicationWindow {
     readonly property string routePublishProjects: "publish-projects"
     readonly property string routePublishWorkspace: "publish-workspace"
     readonly property string routeLibrary: "media-library"
+    readonly property string routeRemoval: "removal-workspace"
     property string currentRoute: routeHome
     property var startupShopCatalog: null
     property var shopDirectory: null
@@ -69,7 +70,7 @@ ApplicationWindow {
     readonly property bool routeCanGoBack: routeHistoryIndex > 0
     readonly property bool routeCanGoForward: routeHistoryIndex < routeHistory.length - 1
     readonly property bool projectWorkspaceVisible: currentRoute === routeSingleWorkspace || currentRoute === routeManualWorkspace || currentRoute === routeBatchWorkspace || currentRoute === routeBatchVideo || currentRoute === routeDownloadWorkspace || currentRoute === routePublishWorkspace
-    readonly property bool otherDialogVisible: lamaDialog.visible || settingsLeaveDialog.visible || productShopLoader.active || lazyDialogVisible(projectSetupDialogLoader) || lazyDialogVisible(urlImportDialogLoader) || lazyDialogVisible(downloadProjectSourceDialogLoader) || lazyDialogVisible(batchSettingsDialogLoader) || lazyDialogVisible(translationReviewDialogLoader) || lazyDialogVisible(aboutDialogLoader) || lazyDialogVisible(copyrightDialogLoader) || appAlertDialog.visible || modelSetupOverlayLoader.active
+    readonly property bool otherDialogVisible: settingsLeaveDialog.visible || productShopLoader.active || lazyDialogVisible(projectSetupDialogLoader) || lazyDialogVisible(urlImportDialogLoader) || lazyDialogVisible(downloadProjectSourceDialogLoader) || lazyDialogVisible(batchSettingsDialogLoader) || lazyDialogVisible(translationReviewDialogLoader) || lazyDialogVisible(aboutDialogLoader) || lazyDialogVisible(copyrightDialogLoader) || appAlertDialog.visible || modelSetupOverlayLoader.active
     readonly property bool globalNavigationBlocked: otherDialogVisible
     readonly property bool downloadCanGoBack: routeHost.downloadCanGoBack
     readonly property bool downloadCanGoForward: routeHost.downloadCanGoForward
@@ -102,6 +103,8 @@ ApplicationWindow {
     onCurrentRouteChanged: syncEditHistoryScope()
 
     function navigationSection() {
+        if (currentRoute === routeRemoval)
+            return "";
         if (currentRoute === routeProjects)
             return "home";
         if (currentRoute === routeSingleProjects)
@@ -133,7 +136,7 @@ ApplicationWindow {
     }
 
     function routeIsAvailable(route) {
-        if (route === routeHome || route === routeProjects || route === routeSettings || route === routeApiKeys || route === routePackages || route === routeMcp || route === routeSingleProjects || route === routeManualProjects || route === routeBatchProjects || route === routeDownloadProjects || route === routePublishProjects || route === routeLibrary)
+        if (route === routeHome || route === routeProjects || route === routeSettings || route === routeApiKeys || route === routePackages || route === routeMcp || route === routeSingleProjects || route === routeManualProjects || route === routeBatchProjects || route === routeDownloadProjects || route === routePublishProjects || route === routeLibrary || route === routeRemoval)
             return true;
         if (!AppController.hasOpenProject)
             return false;
@@ -298,14 +301,6 @@ ApplicationWindow {
         canApply: !AppController.isProcessing
     }
 
-
-    LamaRemovalDialog {
-        id: lamaDialog
-        onPackagesRequested: {
-            close()
-            root.navigate(root.routePackages)
-        }
-    }
 
     LazyDialogLoader {
         id: productShopLoader
@@ -603,7 +598,7 @@ ApplicationWindow {
             }
             onSettingsRequested: root.navigate(root.routeSettings)
             onProductsRequested: if (!root.globalNavigationBlocked) productShopLoader.invoke("open", [])
-            onLamaRequested: if (!root.globalNavigationBlocked) lamaDialog.open()
+            onLamaRequested: root.navigate(root.routeRemoval)
             onApiKeysRequested: root.navigate(root.routeApiKeys)
             onPackagesRequested: root.navigate(root.routePackages)
             onMcpRequested: root.navigate(root.routeMcp)

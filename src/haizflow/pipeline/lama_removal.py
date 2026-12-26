@@ -79,9 +79,10 @@ def _suggest_text_regions(source):
     for fraction in (.08,.23,.39,.56,.73,.91):
         raw = subprocess.check_output([_binary("ffmpeg"), "-nostdin", "-v", "error", "-ss",
             str(max(0, duration*fraction)), "-i", str(source), "-frames:v", "1", "-vf",
-            "scale=640:360", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], creationflags=flags)
-        if len(raw) != 640*360*3: continue
-        rgb = np.frombuffer(raw, dtype=np.uint8).reshape(360,640,3)
+            "scale=640:352", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], creationflags=flags)
+        # The detector downsamples and upsamples in strides of 32.
+        if len(raw) != 640*352*3: continue
+        rgb = np.frombuffer(raw, dtype=np.uint8).reshape(352,640,3)
         pixels = np.ascontiguousarray((rgb[:,:,::-1].astype(np.float32)/127.5-1).transpose(2,0,1)[None])
         probability = session.run(None, {session.get_inputs()[0].name: pixels})[0][0,0]
         mask = np.asarray(Image.fromarray((probability >= .4).astype(np.uint8)*255)

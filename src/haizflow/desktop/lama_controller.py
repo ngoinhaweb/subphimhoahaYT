@@ -74,6 +74,14 @@ class _WorkspaceWorker(QObject):
                 return
             source, seconds, mode, regions, protect, processed, target = self.args
             frame = read_frame(source, seconds)
+            detected, detection_error = [], ""
+            if mode == "sub" and not processed:
+                try:
+                    from haizflow.pipeline.huaha_detector import detect_region
+                    box = detect_region(frame)
+                    if box: detected.append(list(box))
+                except Exception as exc:
+                    detection_error = "Không nhận diện được phụ đề. Kiểm tra gói tài nguyên. " + str(exc)
             if processed:
                 from haizflow.core.paths import models_dir
                 from haizflow.services.resource_packs import ResourcePackManager
@@ -90,8 +98,8 @@ class _WorkspaceWorker(QObject):
                 for box in boxes: frame = inpainter.apply(frame, box, protected)
             from PIL import Image
             Image.fromarray(frame).save(target, "PNG")
-            self.result.emit({"kind": "preview", "path": target, "processed": processed})
-            self.finished.emit("Đã cập nhật xem trước.", True)
+            self.result.emit({"kind": "preview", "path": target, "processed": processed, "detected": detected})
+            self.finished.emit(detection_error or "Đã cập nhật xem trước.", not bool(detection_error))
         except Exception as exc:
             self.finished.emit(str(exc), False)
 
@@ -111,6 +119,7 @@ class LamaController(QObject):
         self._original_url = ""
         self._activity = ""
         self._audio_outputs = []
+        self._detected_boxes = []
         self._preview_dir = tempfile.TemporaryDirectory(prefix="haiz-preview-")
         self._preview_number = 0
 
@@ -130,6 +139,8 @@ class LamaController(QObject):
     def duration(self): return self._duration
     @Property(str, notify=changed)
     def previewUrl(self): return self._preview_url
+    @Property("QVariantList", notify=changed)
+    def detectedBoxes(self): return self._detected_boxes
     @Property(str, notify=changed)
     def originalUrl(self): return self._original_url
     @Property(str, notify=changed)
@@ -154,6 +165,7 @@ class LamaController(QObject):
             if self._duration <= 0: raise ValueError("Không xác định được thời lượng.")
             self._preview_url = ""
             self._original_url = ""
+            self._detected_boxes = []
             self._message = "Đã mở video."
             self.changed.emit()
             return True
@@ -183,7 +195,9 @@ class LamaController(QObject):
             from PySide6.QtCore import QUrl
             url = QUrl.fromLocalFile(result["path"]).toString()
             if result["processed"]: self._preview_url = url
-            else: self._original_url = url
+            else:
+                self._original_url = url
+                self._detected_boxes = result.get("detected", [])
         else:
             self._audio_outputs = result["outputs"]
         self.changed.emit()

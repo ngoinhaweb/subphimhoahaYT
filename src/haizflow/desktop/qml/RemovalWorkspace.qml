@@ -3,16 +3,9 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "."
 
-AppDialog {
+Item {
     id: root
-    title: qsTr("Xóa sub")
-    subtitle: qsTr("Không gian xử lý video cục bộ")
-    preferredWidth: 1080
-    maximumWidth: 1080
-    maximumHeight: 820
-    preferredHeight: 790
-    dismissible: !lama.busy
-    bodySpacing: Theme.space8
+    focus: true
     property var lama: AppController.lamaRemoval
     property int tab: 0
     property string sourcePath: ""
@@ -28,10 +21,17 @@ AppDialog {
     readonly property var modes: ["sub", "logo", "watermark"]
     readonly property var currentBox: selected >= 0 && selected < regions.length ? regions[selected].box : [0,0,0,0]
     signal packagesRequested()
+    property var savedRegions: [[], [], []]
+    property var savedSeconds: [0, 0, 0]
 
     function setTab(i) {
         if (lama.busy || tab === i) return
-        tab = i; regions = []; selected = -1; processed = false
+        let saved = savedRegions.slice(), times = savedSeconds.slice()
+        if (tab < 3) { saved[tab] = regions.slice(); times[tab] = seconds }
+        savedRegions = saved; savedSeconds = times
+        tab = i; regions = i < 3 ? savedRegions[i].slice() : []
+        seconds = i < 3 ? savedSeconds[i] : 0
+        selected = regions.length ? 0 : -1; processed = false
         lama.clearSuggestions()
         pendingStage = i > 0 && i < 3 && !!sourcePath ? "preview" : ""
         if (i < 3 && sourcePath) refresh(false)
@@ -62,6 +62,7 @@ AppDialog {
         if (lama.busy || !path || !lama.loadSource(path)) return
         sourcePath = path; seconds = 0; outputPath = lama.defaultOutput(path)
         regions = []; selected = -1; processed = false; lama.clearSuggestions()
+        savedRegions = [[], [], []]; savedSeconds = [0, 0, 0]
         pendingStage = tab > 0 && tab < 3 ? "preview" : ""
         refresh(false)
     }
@@ -111,6 +112,21 @@ AppDialog {
         if (tab === 3) { audioPaths = paths; lama.extractAudio(paths) }
         else acceptVideo(paths[0])
     }
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: UiMetrics.pageMargin
+        spacing: Theme.space12
+
+        PageHeader {
+            Layout.fillWidth: true
+            title: qsTr("Xóa sub")
+            subtitle: qsTr("Xóa phụ đề, logo và watermark bằng AI cục bộ")
+            StudioButton {
+                text: qsTr("Gói tài nguyên")
+                enabled: !lama.busy
+                onClicked: root.packagesRequested()
+            }
+        }
     AppTabBar {
         Layout.fillWidth: true
         currentIndex: root.tab
@@ -130,11 +146,6 @@ AppDialog {
             text: qsTr("Chọn video")
             enabled: !lama.busy
             onClicked: { const p = lama.chooseInput(); if (p) root.acceptVideo(p) }
-        }
-        StudioButton {
-            text: qsTr("Gói tài nguyên")
-            enabled: !lama.busy
-            onClicked: root.packagesRequested()
         }
     }
     Rectangle {
@@ -169,15 +180,39 @@ AppDialog {
                     asynchronous: true
                 }
                 Item {
-                    width: stage.width * root.split
+                    x: stage.width * root.split
+                    width: stage.width * (1 - root.split)
                     height: stage.height
                     clip: true
                     visible: root.processed && !!lama.previewUrl
                     Image {
+                        x: -stage.width * root.split
                         width: stage.width; height: stage.height
                         source: lama.previewUrl
                         fillMode: Image.PreserveAspectFit
                         cache: false
+                    }
+                }
+                Item {
+                    x: stage.width * root.split
+                    height: stage.height
+                    width: 2
+                    visible: root.processed && !!lama.previewUrl
+                    Rectangle { anchors.fill: parent; color: "white" }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 32; height: 32; radius: 16
+                        color: "white"
+                        Text { anchors.centerIn: parent; text: "‹ ›"; color: "#202020"; font.bold: true }
+                    }
+                    MouseArea {
+                        x: -16; width: 34; height: parent.height
+                        cursorShape: Qt.SizeHorCursor
+                        onPositionChanged: function(mouse) {
+                            if (!pressed) return
+                            const point = mapToItem(stage, mouse.x, mouse.y)
+                            root.split = Math.max(0, Math.min(1, point.x / stage.width))
+                        }
                     }
                 }
                 Text {
@@ -187,12 +222,81 @@ AppDialog {
                     color: Theme.textMuted
                 }
                 Item {
+                    anchors.centerIn: parent
+                    width: frameImage.paintedWidth
+                    height: frameImage.paintedHeight
+                    visible: root.tab === 0 && !root.processed && frameImage.status === Image.Ready
+                    Repeater {
+                        model: lama.detectedBoxes
+                        Rectangle {
+                            required property var modelData
+                            x: parent.width * modelData[0] / 100
+                            y: parent.height * modelData[1] / 100
+                            width: parent.width * modelData[2] / 100
+                            height: parent.height * modelData[3] / 100
+                            color: "#22e8a75d"
+                            border.color: "#ffbd72"
+                            border.width: 2
+                        }
+                    }
+                }
+                Text {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    visible: root.processed && !!lama.previewUrl
+                    text: qsTr("Nguồn") + "  ·  " + qsTr("Kéo vạch để so sánh")
+                    color: "white"
+                    style: Text.Outline
+                    styleColor: "black"
+                }
+                Item {
                     id: canvas
                     x: (stage.width - frameImage.paintedWidth) / 2
                     y: (stage.height - frameImage.paintedHeight) / 2
                     width: frameImage.paintedWidth
                     height: frameImage.paintedHeight
                     visible: root.tab > 0 && !root.processed && frameImage.status === Image.Ready
+                    MouseArea {
+                        id: drawArea
+                        anchors.fill: parent
+                        enabled: !lama.busy
+                        property point origin
+                        property point endpoint
+                        property bool drawing: false
+                        onPressed: function(mouse) {
+                            origin = Qt.point(mouse.x, mouse.y)
+                            endpoint = origin
+                            drawing = true
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (drawing) endpoint = Qt.point(
+                                Math.max(0, Math.min(width, mouse.x)),
+                                Math.max(0, Math.min(height, mouse.y)))
+                        }
+                        onReleased: {
+                            if (drawing && width > 0 && height > 0) {
+                                const x = Math.min(origin.x, endpoint.x)
+                                const y = Math.min(origin.y, endpoint.y)
+                                const w = Math.abs(endpoint.x - origin.x)
+                                const h = Math.abs(endpoint.y - origin.y)
+                                if (w >= 5 && h >= 5)
+                                    root.addRegion([100*x/width, 100*y/height, 100*w/width, 100*h/height])
+                            }
+                            drawing = false
+                        }
+                        onCanceled: drawing = false
+                    }
+                    Rectangle {
+                        visible: drawArea.drawing
+                        x: Math.min(drawArea.origin.x, drawArea.endpoint.x)
+                        y: Math.min(drawArea.origin.y, drawArea.endpoint.y)
+                        width: Math.abs(drawArea.endpoint.x - drawArea.origin.x)
+                        height: Math.abs(drawArea.endpoint.y - drawArea.origin.y)
+                        color: "#33e8a75d"
+                        border.color: "#ffbd72"
+                        border.width: 2
+                    }
                     Repeater {
                         model: root.regions
                         Rectangle {
@@ -275,15 +379,47 @@ AppDialog {
                 value: root.split
                 onMoved: root.split = value
             }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(110, Math.max(28, root.regions.length * 19 + 8))
+                visible: root.tab > 0 && root.regions.length > 0
+                color: Theme.surfaceMuted
+                clip: true
+                Repeater {
+                    model: root.regions
+                    Rectangle {
+                        required property int index
+                        required property var modelData
+                        x: parent.width * Number(modelData.start) / Math.max(0.01, lama.duration)
+                        y: 4 + index * 19
+                        width: Math.max(3, parent.width * (Number(modelData.end) - Number(modelData.start)) / Math.max(0.01, lama.duration))
+                        height: 15
+                        radius: 3
+                        color: root.selected === index ? "#e8a75d" : "#537d76"
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: { root.selected = index }
+                        }
+                    }
+                }
+            }
             RowLayout {
                 StudioButton { text: qsTr("Nguồn"); enabled: !lama.busy && !!root.sourcePath; onClicked: root.refresh(false) }
                 StudioButton { text: qsTr("So sánh kết quả"); enabled: !lama.busy && !!root.sourcePath; onClicked: root.refresh(true) }
                 Item { Layout.fillWidth: true }
             }
         }
-        ColumnLayout {
-            Layout.preferredWidth: 310
+        Flickable {
+            Layout.preferredWidth: 320
             Layout.fillHeight: true
+            contentWidth: width
+            contentHeight: controls.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ColumnLayout {
+                id: controls
+                width: parent.width
+                spacing: Theme.space8
             Text {
                 Layout.fillWidth: true
                 text: root.tab === 0 ? qsTr("Tự nhận diện phụ đề trong hình và tái tạo nền bằng LaMa.") : qsTr("Vùng gợi ý được thêm tự động. Hãy kiểm tra trước khi xóa.")
@@ -306,12 +442,24 @@ AppDialog {
                 currentIndex: -1
                 onActivated: index => root.addRegion(lama.suggestions[index])
             }
-            StudioComboBox {
-                Layout.fillWidth: true
-                visible: root.tab > 0 && root.regions.length > 0
-                model: root.regions.map((v,i) => qsTr("Vùng ") + (i+1))
-                currentIndex: root.selected
-                onActivated: index => root.selected = index
+            Text {
+                visible: root.tab > 0
+                text: qsTr("Danh sách vùng") + " · " + root.regions.length
+                color: Theme.text
+                font.weight: Font.DemiBold
+            }
+            Repeater {
+                model: root.tab > 0 ? root.regions : []
+                StudioButton {
+                    required property int index
+                    required property var modelData
+                    Layout.fillWidth: true
+                    text: qsTr("Vùng ") + (index+1) + "  ·  " + Number(modelData.start).toFixed(1)
+                        + " – " + Number(modelData.end).toFixed(1) + " s"
+                    variant: root.selected === index ? "primary" : "secondary"
+                    enabled: !lama.busy
+                    onClicked: root.selected = index
+                }
             }
             RowLayout {
                 visible: root.tab > 0 && root.selected >= 0
@@ -371,7 +519,7 @@ AppDialog {
                     onClicked: { const v=lama.loadRegions(); if(v.length) { root.regions=v; root.selected=0 } }
                 }
             }
-            Item { Layout.fillHeight: true }
+            }
         }
     }
     RowLayout {
@@ -416,17 +564,20 @@ AppDialog {
         wrapMode: Text.WordWrap
     }
     ProgressBar { Layout.fillWidth: true; from: 0; to: 100; value: lama.percent; visible: lama.busy && lama.activity === "render" }
-    footerActions: [
+    RowLayout {
+        Layout.fillWidth: true
         StudioButton {
             text: lama.paused ? qsTr("Tiếp tục") : qsTr("Tạm dừng")
             visible: lama.busy && lama.activity === "render"
             onClicked: lama.togglePause()
-        },
+        }
         StudioButton {
-            text: lama.busy ? qsTr("Hủy xử lý") : qsTr("Đóng")
-            enabled: !lama.suggesting && lama.activity !== "preview"
-            onClicked: lama.busy ? lama.cancel() : root.close()
-        },
+            text: qsTr("Hủy xử lý")
+            visible: lama.busy && lama.activity === "render"
+            enabled: lama.busy
+            onClicked: lama.cancel()
+        }
+        Item { Layout.fillWidth: true }
         StudioButton {
             text: qsTr("Bắt đầu xóa")
             variant: "primary"
@@ -434,5 +585,6 @@ AppDialog {
             enabled: !!root.sourcePath && !!root.outputPath && !lama.busy && (root.tab === 0 || root.regions.length > 0)
             onClicked: lama.startProtected(root.sourcePath, root.outputPath, root.modes[root.tab], root.regions, root.tab === 2 && root.protect)
         }
-    ]
+    }
+    }
 }
