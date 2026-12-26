@@ -216,6 +216,11 @@ def render_masks(video_id, source, destination):
     from haizflow.services import video_store
 
     video = video_store.get_video(video_id)
+    from haizflow.services import editor_documents, ocr_layers
+    from haizflow.services.ocr_regions import normalized_blur_strength
+    document = editor_documents.load(video_id)
+    clip = next((c for c in document.clips if c.clip_id == ocr_layers.PRIMARY_CLIP), None) if document else None
+    strength = normalized_blur_strength(clip.metadata.get("blur_strength") if clip else 200)
     payload = json.loads(Path(video.files["huaha_masks"]).read_text(encoding="utf-8"))
     rate = Fraction(payload["rate"])
     width, height = get_video_dimensions(source)
@@ -230,13 +235,15 @@ def render_masks(video_id, source, destination):
             check_cancellation(video_id)
             while index < len(masks) and masks[index]["end_frame"] <= frame_no:
                 index += 1
-            if index < len(masks) and masks[index]["start_frame"] <= frame_no:
+            time_ms = float(Fraction(frame_no, 1) / rate) * 1000
+            active = not clip or clip.start_ms <= time_ms < clip.start_ms + clip.duration_ms
+            if active and index < len(masks) and masks[index]["start_frame"] <= frame_no:
                 x, y, w, h = masks[index]["region"]
                 box = (int(width*x/100), int(height*y/100), min(width, round(width*(x+w)/100)),
                        min(height, round(height*(y+h)/100)))
                 image = Image.fromarray(frame)
                 # Preset strength 200%, relative to the normal 100% radius.
-                crop = image.crop(box).filter(ImageFilter.GaussianBlur(radius=max(2, height * .012) * 2))
+                crop = image.crop(box).filter(ImageFilter.GaussianBlur(radius=max(2, height * .012) * strength / 100))
                 image.paste(crop, box)
                 proc.stdin.write(image.tobytes())
             else:
@@ -248,3 +255,14 @@ def render_masks(video_id, source, destination):
         if proc.poll() is None:
             proc.terminate()
             proc.wait()
+
+
+def mask_layer_enabled(video):
+    from haizflow.services import editor_documents, ocr_layers
+
+    document = editor_documents.load(video.video_id)
+    if document is None:
+        return True
+    clip = next((c for c in document.clips if c.clip_id == ocr_layers.PRIMARY_CLIP), None)
+    track = next((t for t in document.tracks if t.track_id == ocr_layers.PRIMARY_TRACK), None)
+    return bool(clip and clip.enabled and track and track.visible and video.remove_original_subtitles)

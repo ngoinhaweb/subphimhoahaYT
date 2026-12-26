@@ -1858,6 +1858,7 @@ def render_video(
     subtitle_language: str = "",
     editor_document=None,
     preview_proxy_edge: int = 0,
+    watermark_under_subtitles: bool = False,
 ):
     """Render cropped video, positioned subtitles, and dubbed audio with FFmpeg."""
     subtitle_style = SubtitleStyle.model_validate(subtitle_style.model_dump())
@@ -1958,6 +1959,7 @@ def render_video(
             letter_spacing=float(raw.get("letter_spacing", payload.get("letter_spacing", 0))),
             letter_spacing_em=float(raw.get("letter_spacing_em", payload.get("letter_spacing_em", 0))),
             word_spacing_em=float(raw.get("word_spacing_em", payload.get("word_spacing_em", 0))),
+            word_spacing=float(raw.get("word_spacing", payload.get("word_spacing", 0))),
             alignment=str(raw.get("alignment", payload.get("alignment", "center"))),
             position_x_percent=round(float(raw.get("position_x_percent", payload["position_x_percent"]))),
             position_y_percent=round(float(raw.get("position_y_percent", payload["position_y_percent"]))),
@@ -2092,21 +2094,25 @@ def render_video(
         if removal_prefix:
             input_label = "[source_without_original]"
         source = f"{input_label}{prefix + ',' if prefix else ''}split[base][fg]"
+        caption_stack = (",".join([watermark_filter, ass_filter]) if watermark_under_subtitles and watermark_filter
+                         else ass_filter + ("," + watermark_filter if watermark_filter else ""))
         vf_filter = (
             # Blur only a quarter-resolution background, then enlarge it.
             # The foreground remains full quality and keeps every source edge.
             f"{removal_prefix}{source};[base]scale=270:480:force_original_aspect_ratio=increase,"
             f"crop=270:480,setsar=1,boxblur=4:3,scale=1080:1920[bg];"
             f"[fg]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-            f"setsar=1[front];[bg][front]overlay=(W-w)/2:(H-h)/2:shortest=1,{ass_filter}"
-            f"{',' + watermark_filter if watermark_filter else ''}[outv]"
+            f"setsar=1[front];[bg][front]overlay=(W-w)/2:(H-h)/2:shortest=1,{caption_stack}[outv]"
         )
     else:
         if output_format == "tiktok_9_16_crop":
             filters.extend(["scale=1080:1920:force_original_aspect_ratio=increase", "crop=1080:1920", "setsar=1"])
-        filters.append(ass_filter)
-        if watermark_filter:
-            filters.append(watermark_filter)
+        if watermark_under_subtitles and watermark_filter:
+            filters.extend([watermark_filter, ass_filter])
+        else:
+            filters.append(ass_filter)
+            if watermark_filter:
+                filters.append(watermark_filter)
         if removal_prefix:
             vf_filter = f"{removal_prefix}[source_without_original]{','.join(filters)}[outv]"
         else:

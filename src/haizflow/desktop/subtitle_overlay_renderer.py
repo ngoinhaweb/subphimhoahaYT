@@ -60,7 +60,7 @@ def export_events(segments, layout, fixed, directory):
                 italic=bool(style_payload.get("italic", False)),
                 uppercase=bool(style_payload.get("uppercase", False)),
                 letterSpacing=float(style_payload.get("letter_spacing", 0)) + float(style_payload.get("letter_spacing_em", 0)) * float(style_payload.get("font_size", 60)),
-                wordSpacing=float(style_payload.get("word_spacing_em", 0)) * float(style_payload.get("font_size", 60)),
+                wordSpacing=float(style_payload.get("word_spacing", 0)) + float(style_payload.get("word_spacing_em", 0)) * float(style_payload.get("font_size", 60)),
                 alignment=style_payload.get("alignment", resolved.get("alignment", "center")),
                 shadow=round(max(
                     abs(float(style_payload.get("shadow_offset_x", 0) or 0)),

@@ -212,6 +212,7 @@ def _subtitle_style(video) -> EditorTextStyle:
         letter_spacing=style.letter_spacing,
         letter_spacing_em=style.letter_spacing_em,
         word_spacing_em=style.word_spacing_em,
+        word_spacing=style.word_spacing,
         text_color=style.text_color,
         karaoke_color=style.karaoke_color,
         outline_color=style.outline_color,
@@ -700,6 +701,12 @@ def ensure(video) -> EditorDocument:
         reconciled = _reconcile_media_assets(current_video, existing)
         primary_added = ensure_primary(reconciled)
         result_added = ensure_result(reconciled)
+        if (getattr(current_video, "files", {}) or {}).get("huaha_masks"):
+            from haizflow.services.huaha_automation import configure_mask_layer
+            before = reconciled.model_dump()
+            configure_mask_layer(reconciled)
+            if before != reconciled.model_dump():
+                return save(video, reconciled)
         if primary_added or result_added:
             return save(video, reconciled)
         if reconciled is not existing:

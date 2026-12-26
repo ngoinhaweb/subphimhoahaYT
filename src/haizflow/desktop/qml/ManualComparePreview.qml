@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtMultimedia
 import "."
 import "TimelineViewport.js" as TimelineViewport
+import "PositionKeyframes.js" as Automation
 
 Rectangle {
     id: root
@@ -93,11 +94,11 @@ Rectangle {
         return root.liveBlurLayers.filter(layer => ms >= Number(layer.start_ms)
             && ms < Number(layer.start_ms) + Number(layer.duration_ms))
             .map(layer => {
-                const region = gesture && gesture.id === layer.clip_id ? gesture.region : layer.region;
+                const region = gesture && gesture.id === layer.clip_id ? gesture.region : Automation.maskRegionAt(layer, ms);
                 const strength = strengthGesture && strengthGesture.id === layer.clip_id
                     ? strengthGesture.strength : layer.blur_strength;
                 return strength === undefined ? region : Object.assign({}, region, {blur_strength: strength});
-            });
+            }).filter(region => Number(region.width_percent || 0) > 0 && Number(region.height_percent || 0) > 0);
     }
     readonly property bool waitingForLiveBlurBase: resultFallbackBaked && !allowBakedResultFallback
         && resultBlurRegions.length > 0

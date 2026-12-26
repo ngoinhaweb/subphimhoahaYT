@@ -8,6 +8,20 @@ from pathlib import Path
 MARKER = ".haizflow-huaha.json"
 
 
+def voice_progress_detail(current, total, elapsed):
+    """Use completed clips to estimate remaining time after a warm-up."""
+    current = max(0, min(current, total))
+    elapsed = max(0, elapsed)
+    def clock(seconds):
+        minutes, seconds = divmod(round(seconds), 60)
+        return f"{minutes}:{seconds:02d}"
+    eta = round(elapsed * (total - current) / current) if current >= 3 else None
+    detail = f"Đang tạo giọng · {current}/{total} câu · đã chạy {clock(elapsed)}"
+    if eta is not None:
+        detail += f" · còn ~{clock(eta)}"
+    return detail, eta
+
+
 def discover(folder):
     root = Path(folder)
     videos = sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() == ".mp4")
@@ -39,8 +53,14 @@ def project_settings(key):
 
 
 def preset(config):
+    style = config.subtitle_style.model_copy(update={
+        "font_size": 84, "position_x_percent": 50, "position_y_percent": 92,
+        "box_height_percent": 12, "letter_spacing": 4, "word_spacing": 4,
+        "letter_spacing_em": 0.2, "word_spacing_em": 0.2,
+    })
     return config.model_copy(update={
         "project_type": "manual", "target_language": "vi", "tts_provider": "vieneu-gpu",
+        "subtitle_style": style, "subtitle_layout_override": True,
         "tts_voice": "vieneu:Hải Đăng", "speaker_mode": "multiple",
         "remove_original_subtitles": True, "original_subtitle_removal_mode": "blur",
         "enable_audio_separation": True, "original_video_volume": 60, "tts_volume": 100,
@@ -61,6 +81,7 @@ def run(video_id, on_subtitle_published=None):
     settings = project_settings(video.project_key) if video else None
     if not settings:
         raise ValueError("Không tìm thấy cấu hình dự án Hoa Hạ.")
+    migrate_layout(video)
     video_store.update_video(video_id, status="manual_ready", manual_target_tool="",
                              step="huaha_import", step_detail="Đang nhập phụ đề SRT")
     video = video_store.get_video(video_id)
@@ -95,7 +116,8 @@ def run(video_id, on_subtitle_published=None):
     video_store.update_video(video_id, tts_provider="vieneu-gpu", tts_voice="vieneu:Hải Đăng",
                              speaker_mode="multiple", subtitle_language="vi")
     from haizflow.pipeline.huaha_masks import prepare_masks
-    prepare_masks(video_id)
+    mask_path = prepare_masks(video_id)
+    publish_mask_layer(video_id, mask_path)
     for tool in ("separation", "voice"):
         check_cancellation(video_id)
         manual_tools.run_manual_tool_sync(video_id, tool)
@@ -131,6 +153,54 @@ def run(video_id, on_subtitle_published=None):
             destination.unlink(missing_ok=True)
             raise
     video_store.log_to_video(video_id, f"Đã lưu video Hoa Hạ: {destination}")
+
+
+def publish_mask_layer(video_id, path):
+    """Expose the generated per-frame masks in the editable project timeline."""
+    from haizflow.services import editor_documents, ocr_layers, video_store
+
+    video = video_store.get_video(video_id)
+    if not video or not project_settings(video.project_key):
+        return
+    if not Path(path).is_file():
+        raise ValueError("Chưa có dữ liệu che phụ đề.")
+
+    editor_documents.mutate(video, configure_mask_layer)
+
+
+def configure_mask_layer(doc):
+    from haizflow.services import ocr_layers
+
+    ocr_layers.ensure_primary(doc)
+    track = next(t for t in doc.tracks if t.track_id == ocr_layers.PRIMARY_TRACK)
+    clip = next(c for c in doc.clips if c.clip_id == ocr_layers.PRIMARY_CLIP)
+    track.name = clip.name = "Che phụ đề"
+    if track.order == -1:
+        track.order = 35
+    clip.metadata = {**clip.metadata, "huaha_dynamic": True}
+    clip.metadata.setdefault("blur_strength", 200)
+
+
+def migrate_layout(video):
+    """Upgrade the old Hoa Ha default once, preserving custom styles."""
+    from haizflow.services import editor_documents, video_store
+
+    style = video.subtitle_style
+    if (style.position_y_percent != 89 or style.letter_spacing != 0
+            or style.word_spacing != 0 or style.letter_spacing_em != .2
+            or style.word_spacing_em != .2):
+        return
+    updated = style.model_copy(update={"position_y_percent": 92, "letter_spacing": 4, "word_spacing": 4})
+    def update(doc):
+        for item in doc.styles:
+            if (item.style_id == doc.default_subtitle_style_id and item.position_y_percent == 89
+                    and item.letter_spacing == 0 and item.word_spacing == 0
+                    and item.letter_spacing_em == .2 and item.word_spacing_em == .2):
+                item.position_y_percent = 92
+                item.letter_spacing = item.word_spacing = 4
+    if editor_documents.load(video.video_id) is not None:
+        editor_documents.mutate(video, update)
+    video_store.update_video(video.video_id, subtitle_style=updated, subtitle_layout_override=True)
 
 
 def _import_subtitle_if_needed(video, path, source):

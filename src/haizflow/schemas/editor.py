@@ -69,6 +69,7 @@ class EditorTextStyle(BaseModel):
     letter_spacing: float = Field(default=0.0, ge=-20, le=100)
     letter_spacing_em: float = Field(default=0.0, ge=-0.5, le=1)
     word_spacing_em: float = Field(default=0.0, ge=-0.5, le=1)
+    word_spacing: float = Field(default=0.0, ge=-20, le=100)
     line_spacing: float = Field(default=1.0, ge=0.5, le=4)
     alignment: Literal["left", "center", "right"] = "center"
     text_color: str = "#FFFFFF"

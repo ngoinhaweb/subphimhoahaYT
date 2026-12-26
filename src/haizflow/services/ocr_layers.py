@@ -1,6 +1,7 @@
 """Timed source-caption treatments in the saved editor document."""
 
 import json
+from functools import lru_cache
 from pathlib import Path
 
 from haizflow.schemas.editor import EditorClip, EditorTrack
@@ -10,6 +11,26 @@ from haizflow.services.ocr_regions import effective_region, normalize_region, no
 PRIMARY_TRACK = "ocr-source"
 PRIMARY_CLIP = "ocr-source-region"
 EXTRA_LAYERS_ENABLED = True
+
+
+@lru_cache(maxsize=4)
+def _frame_masks(path, modified):
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    from fractions import Fraction
+    masks = [{"start_frame": m["start_frame"], "end_frame": m["end_frame"],
+              "region": dict(zip(("x_percent", "y_percent", "width_percent", "height_percent"), m["region"]))}
+             for m in payload["masks"]]
+    return float(Fraction(payload["rate"])), masks
+
+
+def dynamic_masks(video):
+    path = (getattr(video, "files", {}) or {}).get("huaha_masks")
+    if path:
+        try:
+            return _frame_masks(str(path), Path(path).stat().st_mtime_ns)
+        except (OSError, ValueError, KeyError, ZeroDivisionError):
+            pass
+    return None
 
 
 def _live_blur(clip):
@@ -149,6 +170,7 @@ def layers(video, document, detected=None) -> list[dict]:
         if clip.kind != "ocr" or clip.track_id not in tracks:
             continue
         primary = bool(clip.metadata.get("primary_ocr"))
+        dynamic = dynamic_masks(video) if primary else None
         if not primary and not EXTRA_LAYERS_ENABLED:
             continue
         region = primary_region if primary else clip.metadata.get("region", {})
@@ -167,19 +189,23 @@ def layers(video, document, detected=None) -> list[dict]:
             # Preserve the static-size filter/cache format for old motion paths.
             motion_points = [{key: value for key, value in point.items() if key not in size_fields}
                              for point in motion_points]
-        if primary:
+        if dynamic:
+            mode = "blur"
+            region = dynamic[1][0]["region"] if dynamic[1] else {}
+        elif primary:
             mode = (str(getattr(video, "original_subtitle_removal_mode", "patch"))
                     if getattr(video, "remove_original_subtitles", True) else "keep")
         else:
             mode = str(clip.metadata.get("removal_mode", "blur"))
-        strength = normalized_blur_strength(clip.metadata.get("blur_strength"))
+        strength = normalized_blur_strength(clip.metadata.get("blur_strength", 200 if dynamic else 100))
         result.append({
             "clip_id": clip.clip_id, "track_id": clip.track_id,
-            "name": clip.name, "primary": primary, "region": region,
+            "name": "Che phụ đề" if dynamic else clip.name, "primary": primary, "region": region,
             "visible": tracks[clip.track_id].visible,
             **({"locked": True} if tracks[clip.track_id].locked else {}),
             "pending": bool(clip.metadata.get("pending", False)),
-            **({"live_blur": True} if not primary and _live_blur(clip) else {}),
+            **({"live_blur": True} if dynamic or (not primary and _live_blur(clip)) else {}),
+            **({"frame_masks": dynamic[1], "mask_rate": dynamic[0]} if dynamic else {}),
             **({"motion_points": motion_points} if motion_points else {}),
             **({"motion_size": motion_size} if motion_size else {}),
             "mode": mode,
@@ -229,6 +255,7 @@ def render_region(video, detected=None, *, include_live_blur=True) -> dict | Non
                    if key not in {"baked_in_preview", "preview_live_blur", "locked"}}
                   for item in reversed(layers(video, document, detected))
                   if item["enabled"] and item["region"] and item["duration_ms"] > 0
+                  and "frame_masks" not in item
                   and (include_live_blur or (not item.get("preview_live_blur")
                        and (not item.get("live_blur") or item.get("baked_in_preview"))))]
     return {**(primary or {}), "treatment_layers": treatments} if treatments else None

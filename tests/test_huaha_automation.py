@@ -26,6 +26,10 @@ def test_preset_uses_requested_voice_and_watermark():
     assert config.watermark_text == "thuvientruyentranh.com"
     assert config.watermark_scale_percent == 145
     assert config.watermark_opacity_percent == 20
+    assert config.subtitle_style.position_y_percent == 92
+    assert config.subtitle_style.letter_spacing == config.subtitle_style.word_spacing == 4
+    assert config.subtitle_layout_override
+    assert VideoConfig().subtitle_style.position_y_percent == 89
 
 
 def test_mask_requires_matching_visible_text_and_covers_two_lines():
@@ -87,6 +91,8 @@ def test_workflow_orders_voice_before_bed_and_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(subtitle_import, "load_segments", lambda _: [{"text": "你好"}])
     monkeypatch.setattr(subtitle_import, "detect_language", lambda _: "vi")
     monkeypatch.setattr(workflow, "_import_subtitle_if_needed", lambda *a: True)
+    monkeypatch.setattr(workflow, "migrate_layout", lambda _: None)
+    monkeypatch.setattr(workflow, "publish_mask_layer", lambda *a: None)
     monkeypatch.setattr(process_registry, "check_cancellation", lambda _: None)
     calls = []
     monkeypatch.setattr(manual_tools, "run_manual_tool_sync", lambda _, tool, **kw: calls.append(tool))

@@ -208,8 +208,9 @@ Item {
                                 + Number(textOverlay.styleData.letter_spacing_em || 0) * Number(textOverlay.styleData.font_size || 60))
                                 * canvas.height / Math.max(1,
                                     Number(overlay.modelData.referenceHeight || 1080))
-                            font.wordSpacing: Number(textOverlay.styleData.word_spacing_em || 0)
-                                * textOverlay.displayFontSize
+                            font.wordSpacing: (Number(textOverlay.styleData.word_spacing || 0)
+                                + Number(textOverlay.styleData.word_spacing_em || 0) * Number(textOverlay.styleData.font_size || 60))
+                                * canvas.height / Math.max(1, Number(overlay.modelData.referenceHeight || 1080))
                             lineHeightMode: Text.ProportionalHeight
                             lineHeight: Number(textOverlay.styleData.line_spacing || 1)
                             horizontalAlignment: String(textOverlay.styleData.alignment || "center") === "left"

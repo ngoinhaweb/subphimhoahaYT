@@ -930,8 +930,15 @@ def export_signature(video, *, validate: bool = True) -> str:
     )
     retained_ocr = (video.files or {}).get("assembly_prefix_ocr")
     editor_document = editor_documents.load(video.video_id)
+    huaha_mask_style = []
+    if (video.files or {}).get("huaha_masks") and editor_document:
+        huaha_mask_style = [
+            [c.enabled, c.start_ms, c.duration_ms, c.metadata.get("blur_strength", 200),
+             next((t.visible for t in editor_document.tracks if t.track_id == c.track_id), False)]
+            for c in editor_document.clips if c.metadata.get("huaha_dynamic")
+        ]
     return manual_artifacts.signature(
-        *(["huaha-masks-v1", manual_artifacts.file_state((video.files or {}).get("huaha_masks"))]
+        *(["huaha-masks-v2", manual_artifacts.file_state((video.files or {}).get("huaha_masks")), huaha_mask_style]
           if (video.files or {}).get("huaha_masks") else []),
         manual_artifacts.file_state(_video_input(video)),
         audio_signature(video, validate=validate),
@@ -2092,6 +2099,19 @@ def _run_voice(video, reporter) -> None:
                     _release_recognition_runtime()
 
                 completed_before = 0
+                from haizflow.services.huaha_automation import project_settings, voice_progress_detail
+                import time
+                huaha_progress = bool(project_settings(getattr(video, "project_key", "")))
+                voice_started = time.monotonic()
+
+                def report_huaha_voice(overall, stage_detail=""):
+                    message, eta = voice_progress_detail(overall, missing_clip_count,
+                                                         time.monotonic() - voice_started)
+                    if stage_detail:
+                        message = stage_detail + " · " + message.split(" · ", 1)[1]
+                    reporter.update(5 + round(90 * overall / max(1, missing_clip_count)),
+                                    "manual_voice", message, overall, missing_clip_count,
+                                    remaining_seconds=eta)
 
                 def report_voice_status(stage: str, current: int, _total: int) -> None:
                     preparing_details = {
@@ -2123,6 +2143,10 @@ def _run_voice(video, reporter) -> None:
                             if overall
                             else detail
                         )
+                    if huaha_progress:
+                        report_huaha_voice(completed_before + current,
+                                           status_detail if stage in preparing_details else "")
+                        return
                     reporter.update(
                         percent,
                         "manual_voice",
@@ -2136,6 +2160,9 @@ def _run_voice(video, reporter) -> None:
 
                     def report_group_progress(current: int, _total: int) -> None:
                         overall = completed_before + current
+                        if huaha_progress:
+                            report_huaha_voice(overall)
+                            return
                         reporter.update(
                             5 + round(90 * overall / max(1, missing_clip_count)),
                             "manual_voice",
@@ -2561,13 +2588,15 @@ def _run_export(video, reporter) -> None:
             export_inputs = [audio["artifact_id"]]
             reporter.update(5, "manual_export_preparing", "Đang chuẩn bị video nguồn")
             render_input = _video_input(video)
+            prepared = None
             from haizflow.services.huaha_automation import project_settings
             huaha = bool(project_settings(getattr(video, "project_key", "")))
             if huaha:
-                from haizflow.pipeline.huaha_masks import render_masks
-                prepared = staging / "masked-source.mp4"
-                render_masks(video.video_id, render_input, prepared)
-                render_input = str(prepared)
+                from haizflow.pipeline.huaha_masks import render_masks, mask_layer_enabled
+                if mask_layer_enabled(video):
+                    prepared = staging / "masked-source.mp4"
+                    render_masks(video.video_id, render_input, prepared)
+                    render_input = str(prepared)
             render_audio = audio_path
             source_segments = manual_artifacts.active(video, "recognition")
             intervals: list[tuple[float, float]] = []
@@ -2621,10 +2650,11 @@ def _run_export(video, reporter) -> None:
                 export_preset=export_preset,
                 output_speed=getattr(video, "output_speed", 1.0),
                 editor_document=editor_document,
+                watermark_under_subtitles=huaha,
             )
             reporter.update(91, "manual_export", "Đang ghép các lớp hình ảnh")
             finished = str(staging / "video-base.mp4")
-            if huaha:
+            if prepared is not None:
                 prepared.unlink(missing_ok=True)
             reporter.update(94, "manual_export", "Đang hoàn thiện video theo chất lượng đã chọn")
             # Both paths are fresh outputs owned by this staging producer;

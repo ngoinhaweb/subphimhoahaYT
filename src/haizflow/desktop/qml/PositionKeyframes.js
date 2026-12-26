@@ -40,6 +40,17 @@ function volumeAt(clip, absoluteMs) {
 }
 
 function maskRegionAt(layer, absoluteMs) {
+    if (layer.frame_masks !== undefined) {
+        const frame = Math.floor(absoluteMs * Number(layer.mask_rate) / 1000);
+        const masks = layer.frame_masks;
+        let lo = 0, hi = masks.length;
+        while (lo < hi) {
+            const mid = Math.floor((lo + hi) / 2);
+            if (Number(masks[mid].end_frame) <= frame) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo < masks.length && Number(masks[lo].start_frame) <= frame ? masks[lo].region : {};
+    }
     const region = layer.region || {};
     if (!layer.motion_points || !layer.motion_points.length)
         return region;

@@ -86,7 +86,7 @@ FloatingToolDialog {
             italic: Boolean(style.italic),
             uppercase: Boolean(style.uppercase),
             letterSpacing: Number(style.letter_spacing ?? 0) + Number(style.letter_spacing_em ?? 0) * transform.fontSize,
-            wordSpacing: Number(style.word_spacing_em ?? 0) * transform.fontSize,
+            wordSpacing: Number(style.word_spacing ?? 0) + Number(style.word_spacing_em ?? 0) * transform.fontSize,
             alignment: style.alignment || "center"
         };
         sampleRenderer.configure(JSON.stringify([

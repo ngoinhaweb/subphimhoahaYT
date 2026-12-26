@@ -412,6 +412,7 @@ def resolved_subtitle_style(document: EditorDocument | None, fallback: SubtitleS
         letter_spacing=style.letter_spacing,
         letter_spacing_em=style.letter_spacing_em,
         word_spacing_em=style.word_spacing_em,
+        word_spacing=style.word_spacing,
         alignment=style.alignment,
         position_x_percent=round(style.position_x_percent),
         position_y_percent=round(style.position_y_percent),

@@ -413,13 +413,16 @@ class ProgressReporter:
         existing = get_video(video_id)
         self.previous_elapsed = max(0.0, float(getattr(existing, "processing_elapsed_seconds", 0.0) or 0.0))
 
-    def update(self, progress: int, step: str, detail: str, current: int = 0, total: int = 0):
+    def update(self, progress: int, step: str, detail: str, current: int = 0, total: int = 0,
+               remaining_seconds: int | None = None):
         progress = max(0, min(99, int(progress)))
         session_elapsed = time.monotonic() - self.started_monotonic
         elapsed = self.previous_elapsed + session_elapsed
         eta = None
         if progress >= 5:
             eta = max(0, round(elapsed * (100 - progress) / progress))
+        if remaining_seconds is not None:
+            eta = max(0, round(remaining_seconds))
         update_video(
             self.video_id,
             status="processing",

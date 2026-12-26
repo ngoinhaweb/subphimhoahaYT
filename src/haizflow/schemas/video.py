@@ -58,6 +58,7 @@ class SubtitleStyle(BaseModel):
     letter_spacing: float = Field(default=0.0, ge=-20, le=100)
     letter_spacing_em: float = Field(default=0.2, ge=-0.5, le=1)
     word_spacing_em: float = Field(default=0.2, ge=-0.5, le=1)
+    word_spacing: float = Field(default=0.0, ge=-20, le=100)
     alignment: Literal["left", "center", "right"] = "center"
 
     @model_validator(mode="before")
@@ -82,7 +83,7 @@ class SubtitleStyle(BaseModel):
 
     @property
     def word_spacing_pixels(self) -> float:
-        return self.font_size * self.word_spacing_em
+        return self.word_spacing + self.font_size * self.word_spacing_em
 
 
 def subtitle_style_for_project(project_type: str, style: SubtitleStyle, *, overridden: bool = False) -> SubtitleStyle:
