@@ -471,7 +471,12 @@ Copy-Item -LiteralPath (Join-Path $CompliancePath "licenses") -Destination (Join
 Invoke-PythonChecked -Arguments @((Join-Path $PSScriptRoot "verify-legal-state.py"), "--artifact", $ArtifactPath) -Label "Packaged legal documents"
 Copy-Item -LiteralPath $FfmpegManifestPath -Destination (Join-Path $ArtifactPath "FFMPEG-MANIFEST.json") -Force
 Copy-Item -LiteralPath (Join-Path $Root "runtime\third-party-sources-manifest.json") -Destination (Join-Path $ArtifactPath "THIRD-PARTY-SOURCES.json") -Force
-Copy-Item -LiteralPath $ResourcePackManifestPath -Destination (Join-Path $ArtifactPath "RESOURCE-PACKS.json") -Force
+$StageCatalogArguments = @((Join-Path $PSScriptRoot "stage-resource-catalog.py"),
+  "--manifest", $ResourcePackManifestPath, "--core-dir", $ArtifactPath)
+if ($UnsignedRelease -or (($SignCertificatePath -or $SignCertificateThumbprint) -and !$AllowDirtyBuild)) {
+  $StageCatalogArguments += "--strict"
+}
+Invoke-PythonChecked -Arguments $StageCatalogArguments -Label "Packaged resource catalog"
 $ArtifactSources = Join-Path $ArtifactPath "sources"
 New-Item -ItemType Directory -Path $ArtifactSources -Force | Out-Null
 Copy-Item -LiteralPath $FfmpegCompliancePath -Destination $ArtifactSources -Recurse -Force
