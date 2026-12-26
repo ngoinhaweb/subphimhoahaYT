@@ -1273,13 +1273,8 @@ class ResourcePackManager:
             replace_with_retry(staging, target)
             if backup is not None:
                 shutil.rmtree(filesystem_path(backup), ignore_errors=True)
-            # A successful smoke-tested promotion makes older engine versions
-            # obsolete. Keep them until this point so any failure above leaves
-            # the previous executable available for rollback.
-            pack_root = target.parent
-            for previous in pack_root.iterdir():
-                if previous != target and previous.is_dir() and not previous.name.startswith("."):
-                    shutil.rmtree(filesystem_path(previous), ignore_errors=True)
+            # Other portable releases can share this store and still require
+            # older engine versions. Keep them until explicitly removed.
             progress(
                 definition.pack_id,
                 ModelProgress("ready", definition.label, "Bộ xử lý đã sẵn sàng", asset.size, asset.size),
