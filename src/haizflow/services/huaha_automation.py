@@ -242,7 +242,13 @@ def publish_mask_layer(video_id, path):
         if pro:
             from haizflow.services import ocr_layers
             clip = next(c for c in doc.clips if c.clip_id == ocr_layers.PRIMARY_CLIP)
-            clip.metadata.setdefault("white_opacity", 15)
+            if "band_opacity" not in clip.metadata:
+                clip.metadata["band_opacity"] = 20
+                if clip.metadata.get("band_color", "#FFFFFF").upper() == "#FFFFFF":
+                    clip.metadata["band_color"] = "#000000"
+            clip.metadata.setdefault("band_color", "#000000")
+            clip.metadata["huaha_color_band"] = True
+            clip.metadata.setdefault("blur_strength", 200)
     editor_documents.mutate(video, configure)
 
 

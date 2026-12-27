@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Dialogs as Dialogs
 import "."
 import "EditorTimecode.js" as Timecode
 import "OcrLayerLabels.js" as OcrLabels
@@ -24,6 +25,14 @@ ColumnLayout {
     readonly property string owner: inspector.ocrOwner
     readonly property bool canAdjustBlur: editable && !selectedLayer.locked
         && selectedLayer.visible !== false && !selectedLayer.pending && !!selectedLayer.clip_id
+    readonly property bool proBand: controller.isHoaHaProProject && primary && draftTreatment === "blur"
+
+    Dialogs.ColorDialog {
+        id: bandPicker
+        title: qsTr("Chọn màu nền dải che")
+        selectedColor: imagePane.selectedLayer.band_color || "#000000"
+        onAccepted: imagePane.controller.setHoaHaProBandColor(imagePane.clipId, selectedColor.toString())
+    }
 
     function applyTreatment() {
         if (selectedLayer.locked)
@@ -149,9 +158,41 @@ ColumnLayout {
             }
         }
         RowLayout {
-            visible: controller.isHoaHaProProject && imagePane.primary && imagePane.draftTreatment === "blur"
+            visible: imagePane.proBand
             Layout.fillWidth: true
-            SettingLabel { text: qsTr("Nền trắng"); Layout.fillWidth: true }
+            SettingLabel { text: qsTr("Màu nền dải che"); Layout.fillWidth: true }
+        }
+        RowLayout {
+            visible: imagePane.proBand
+            Layout.fillWidth: true
+            spacing: 4
+            Repeater {
+                model: ["#FFFFFF", "#000000", "#FF0000", "#FFFF00", "#00AA55", "#0088FF", "#FF8800"]
+                delegate: Rectangle {
+                    required property string modelData
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 24
+                    radius: 3
+                    color: modelData
+                    border.width: String(imagePane.selectedLayer.band_color || "#000000").toUpperCase() === modelData ? 2 : 1
+                    border.color: Theme.textMuted
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: imagePane.canAdjustBlur
+                        onClicked: imagePane.controller.setHoaHaProBandColor(imagePane.clipId, parent.modelData)
+                    }
+                }
+            }
+            StudioButton {
+                text: "+"
+                enabled: imagePane.canAdjustBlur
+                onClicked: bandPicker.open()
+            }
+        }
+        RowLayout {
+            visible: imagePane.proBand
+            Layout.fillWidth: true
+            SettingLabel { text: qsTr("Độ che nền"); Layout.fillWidth: true }
             Text {
                 text: String(Math.round(whiteSlider.value)) + "%"
                 color: Theme.text
@@ -161,23 +202,23 @@ ColumnLayout {
             id: whiteSlider
             objectName: "huahaProWhiteOpacity"
             Layout.fillWidth: true
-            visible: controller.isHoaHaProProject && imagePane.primary && imagePane.draftTreatment === "blur"
+            visible: imagePane.proBand
             enabled: imagePane.canAdjustBlur
             from: 0
             to: 100
             stepSize: 1
             live: false
-            property int initialValue: 15
-            value: Number(imagePane.selectedLayer.white_opacity ?? 15)
+            property int initialValue: 20
+            value: Number(imagePane.selectedLayer.band_opacity ?? 20)
             onMoved: {
                 if (visible && enabled && !pressed)
-                    controller.setHoaHaProWhiteOpacity(imagePane.clipId, Math.round(valueAt(position)));
+                    controller.setHoaHaProBandOpacity(imagePane.clipId, Math.round(valueAt(position)));
             }
             onPressedChanged: {
                 if (pressed)
                     initialValue = Math.round(value);
                 else if (visible && enabled && Math.round(valueAt(position)) !== initialValue)
-                    controller.setHoaHaProWhiteOpacity(imagePane.clipId, Math.round(valueAt(position)));
+                    controller.setHoaHaProBandOpacity(imagePane.clipId, Math.round(valueAt(position)));
             }
         }
         Text {

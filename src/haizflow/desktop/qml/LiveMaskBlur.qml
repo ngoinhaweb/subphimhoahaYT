@@ -17,10 +17,12 @@ Item {
     readonly property real sourceY: frameRect.y + frameRect.height * sourceFramePercent.y / 100
     readonly property real sx: frameRect.width * sourceFramePercent.width / (100 * sourceWidth)
     readonly property real sy: frameRect.height * sourceFramePercent.height / (100 * sourceHeight)
-    readonly property int pixelLeft: Math.max(0, Math.floor(sourceWidth * region.x_percent / 200) * 2)
-    readonly property int pixelTop: Math.max(0, Math.floor(sourceHeight * region.y_percent / 200) * 2)
-    readonly property int pixelRight: Math.min(sourceWidth, Math.ceil(sourceWidth * (region.x_percent + region.width_percent) / 200) * 2)
-    readonly property int pixelBottom: Math.min(sourceHeight, Math.ceil(sourceHeight * (region.y_percent + region.height_percent) / 200) * 2)
+    readonly property int grid: region.color_band ? 1 : 2
+    readonly property real roundingTolerance: grid === 1 ? 0.000001 : 0
+    readonly property int pixelLeft: Math.max(0, Math.floor(sourceWidth * region.x_percent / (100 * grid) + roundingTolerance) * grid)
+    readonly property int pixelTop: Math.max(0, Math.floor(sourceHeight * region.y_percent / (100 * grid) + roundingTolerance) * grid)
+    readonly property int pixelRight: Math.min(sourceWidth, Math.ceil(sourceWidth * (region.x_percent + region.width_percent) / (100 * grid) - roundingTolerance) * grid)
+    readonly property int pixelBottom: Math.min(sourceHeight, Math.ceil(sourceHeight * (region.y_percent + region.height_percent) / (100 * grid) - roundingTolerance) * grid)
     readonly property int shortEdge: Math.min(pixelRight - pixelLeft, pixelBottom - pixelTop)
     readonly property real strength: Math.max(10, Math.min(200, Number(region.blur_strength ?? 100))) / 100
     readonly property int paddingPixels: 2 * Math.ceil(
@@ -69,7 +71,7 @@ Item {
     }
     Rectangle {
         anchors.fill: parent
-        color: "white"
-        opacity: Math.max(0, Math.min(100, Number(root.region.white_opacity ?? 0))) / 100
+        color: root.region.band_color || "black"
+        opacity: root.region.color_band ? Math.max(0, Math.min(100, Number(root.region.band_opacity ?? 20))) / 100 : 0
     }
 }

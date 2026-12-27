@@ -14,8 +14,9 @@ def test_padding_is_source_pixels_and_clipped():
 def test_white_tint_endpoints_and_strength():
     image = Image.new("RGB", (2, 2), (20, 40, 60))
     assert huaha_pro.tint(image, 0).getpixel((0, 0)) == (20, 40, 60)
-    assert huaha_pro.tint(image, 100).getpixel((0, 0)) == (255, 255, 255)
-    assert huaha_pro.tint(image, 50).getpixel((0, 0)) == (137, 147, 157)
+    assert huaha_pro.tint(image, 100).getpixel((0, 0)) == (0, 0, 0)
+    assert huaha_pro.tint(image, 50).getpixel((0, 0)) == (10, 20, 30)
+    assert huaha_pro.tint(image, 100, "#FF0000").getpixel((0, 0)) == (255, 0, 0)
 
 
 def test_variant_is_explicit(monkeypatch):
@@ -46,7 +47,7 @@ def test_menu_and_pro_preview_are_separate():
     menu = (qml / "AppMenuBar.qml").read_text(encoding="utf-8")
     assert menu.index('qsTr("Sub phim Hoa Hạ autovn")') < menu.index('qsTr("Sub phim Hoa Hạ Pro")')
     assert "isHoaHaProProject" in (qml / "ManualImageToolPanel.qml").read_text(encoding="utf-8")
-    assert "white_opacity" in (qml / "LiveMaskBlur.qml").read_text(encoding="utf-8")
+    assert "band_opacity" in (qml / "LiveMaskBlur.qml").read_text(encoding="utf-8")
 def test_tracker_updates_when_subtitle_grows_moves_or_disappears(monkeypatch):
     from haizflow.pipeline import huaha_pro
     boxes = iter([(10, 80, 20, 5), (10, 78, 40, 10), (30, 70, 40, 10), None])
@@ -78,8 +79,12 @@ def test_pro_masks_follow_video_outside_srt_times(tmp_path, monkeypatch):
     monkeypatch.setattr("haizflow.utils.ffmpeg.get_video_duration", lambda _: 2)
     monkeypatch.setattr(process_registry, "check_cancellation", lambda _: None)
     boxes = iter([None, (10, 70, 30, 8), (20, 65, 40, 12), None])
-    monkeypatch.setattr(huaha_pro, "detect_region", lambda _: next(boxes))
+    def pro_frames(frames, _):
+        for frame in frames:
+            box = next(boxes)
+            yield frame, [box] if box else [], "test"
+    monkeypatch.setattr(huaha_masks, "_pro_frames", pro_frames)
     payload = json.loads(huaha_masks.prepare_masks("v").read_text(encoding="utf-8"))
     assert [(m["start_frame"], m["end_frame"]) for m in payload["masks"]] == [(1, 2), (2, 3)]
     assert payload["masks"][1]["region"] == [20, 65, 40, 12]
-    assert payload["signature"][0] == "pro-source-pixels-v1"
+    assert payload["signature"][0] == "pro-color-bands-v2"

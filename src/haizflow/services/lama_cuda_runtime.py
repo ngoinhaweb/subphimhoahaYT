@@ -104,16 +104,43 @@ _dll_handles = []
 def load_runtime(root: Path):
     """Load the isolated GPU wheel before importing ONNX Runtime in the worker."""
     import importlib.util
+    import importlib.abc
 
     root = root.resolve()
-    if not runtime_valid(root):
+    legacy = root / "_internal"
+    if (legacy / "onnxruntime/capi/onnxruntime_providers_cuda.dll").is_file():
+        # Existing LaMaCuda installations contain the same GPU runtime in
+        # PyInstaller's _internal directory. Load it only in the child.
+        dll_dir = legacy
+        package_root = legacy
+    elif not runtime_valid(root):
         raise RuntimeError("LaMa CUDA thiếu thư viện. Hãy sửa gói trong Gói tài nguyên.")
-    dll_dir = root / "dlls"
+    else:
+        dll_dir = root / "dlls"
+        package_root = root
     if os.name == "nt":
         _dll_handles.append(os.add_dll_directory(str(dll_dir)))
-        _dll_handles.append(os.add_dll_directory(str(root / "onnxruntime/capi")))
+        _dll_handles.append(os.add_dll_directory(str(package_root / "onnxruntime/capi")))
     os.environ["PATH"] = str(dll_dir) + os.pathsep + os.environ.get("PATH", "")
-    package = root / "onnxruntime"
+    if package_root == legacy:
+        # Older installations have the native GPU extension in a frozen
+        # executable's _internal directory, without the Python package files.
+        # Use Core's matching ORT Python wrappers with that extension in this
+        # isolated worker only.
+        native = next((legacy / "onnxruntime/capi").glob("onnxruntime_pybind11_state*.pyd"), None)
+        if native is None or "onnxruntime" in sys.modules:
+            raise RuntimeError("Không thể nạp thư viện LaMa CUDA đã cài.")
+
+        class NativeGpuExtension(importlib.abc.MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname == "onnxruntime.capi.onnxruntime_pybind11_state":
+                    return importlib.util.spec_from_file_location(fullname, native)
+                return None
+
+        sys.meta_path.insert(0, NativeGpuExtension())
+        import onnxruntime
+        return onnxruntime
+    package = package_root / "onnxruntime"
     spec = importlib.util.spec_from_file_location(
         "onnxruntime", package / "__init__.py", submodule_search_locations=[str(package)])
     module = importlib.util.module_from_spec(spec)

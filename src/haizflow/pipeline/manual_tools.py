@@ -935,6 +935,7 @@ def export_signature(video, *, validate: bool = True) -> str:
         huaha_mask_style = [
             [c.enabled, c.start_ms, c.duration_ms, c.metadata.get("blur_strength", 200),
              c.metadata.get("white_opacity", 0),
+             c.metadata.get("band_opacity", 20), c.metadata.get("band_color", "#000000"),
              next((t.visible for t in editor_document.tracks if t.track_id == c.track_id), False)]
             for c in editor_document.clips if c.metadata.get("huaha_dynamic")
         ]

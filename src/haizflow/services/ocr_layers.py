@@ -17,8 +17,10 @@ EXTRA_LAYERS_ENABLED = True
 def _frame_masks(path, modified):
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     from fractions import Fraction
+    fields = ("x_percent", "y_percent", "width_percent", "height_percent")
     masks = [{"start_frame": m["start_frame"], "end_frame": m["end_frame"],
-              "region": dict(zip(("x_percent", "y_percent", "width_percent", "height_percent"), m["region"]))}
+              "region": dict(zip(fields, m["region"])),
+              **({"regions": [dict(zip(fields, r)) for r in m["regions"]]} if "regions" in m else {})}
              for m in payload["masks"]]
     return float(Fraction(payload["rate"])), masks
 
@@ -198,6 +200,11 @@ def layers(video, document, detected=None) -> list[dict]:
         else:
             mode = str(clip.metadata.get("removal_mode", "blur"))
         strength = normalized_blur_strength(clip.metadata.get("blur_strength", 200 if dynamic else 100))
+        from haizflow.services.huaha_automation import is_pro
+        pro_band = bool(dynamic and is_pro(getattr(video, "project_key", None)))
+        if pro_band:
+            from haizflow.pipeline.huaha_pro import band_settings
+            band_strength, band_color = band_settings(clip.metadata)
         result.append({
             "clip_id": clip.clip_id, "track_id": clip.track_id,
             "name": "Che phụ đề" if dynamic else clip.name, "primary": primary, "region": region,
@@ -210,8 +217,8 @@ def layers(video, document, detected=None) -> list[dict]:
             **({"motion_size": motion_size} if motion_size else {}),
             "mode": mode,
             **({"blur_strength": strength} if mode == "blur" and strength != 100 else {}),
-            **({"white_opacity": max(0, min(100, int(clip.metadata["white_opacity"])))}
-               if dynamic and "white_opacity" in clip.metadata else {}),
+            **({"band_opacity": band_strength, "color_band": True, "band_color": band_color}
+               if pro_band else {}),
             "start_ms": start,
             "duration_ms": duration,
             "enabled": (clip.enabled and tracks[clip.track_id].visible

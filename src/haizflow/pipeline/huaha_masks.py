@@ -116,6 +116,24 @@ def _clock(seconds):
     return f"{minutes}:{seconds:02d}"
 
 
+def _pro_frames(frames, video_id):
+    from haizflow.pipeline.huaha_pro_gpu import ProDetectorPool
+    from haizflow.pipeline.huaha_pro import BandTracker
+    from haizflow.pipeline.process_registry import check_cancellation
+    tracker = BandTracker()
+    with ProDetectorPool() as pool:
+        for frame, regions in pool.ordered(frames, lambda: check_cancellation(video_id)):
+            yield frame, tracker.update(frame, regions), pool.detail
+
+
+def enclosing_region(regions):
+    x = min(r[0] for r in regions)
+    y = min(r[1] for r in regions)
+    right = max(r[0] + r[2] for r in regions)
+    bottom = max(r[1] + r[3] for r in regions)
+    return [x, y, right-x, bottom-y]
+
+
 def prepare_masks(video_id):
     from haizflow.pipeline.manual_tools import _video_input
     from haizflow.pipeline.huaha_detector import detect_region
@@ -129,9 +147,6 @@ def prepare_masks(video_id):
     width, height = get_video_dimensions(source)
     from haizflow.services.huaha_automation import is_pro
     pro = is_pro(getattr(video, "project_key", None))
-    if pro:
-        from haizflow.pipeline.huaha_pro import SubtitleTracker
-        pro_tracker = SubtitleTracker()
     small_w = min(width, 640)
     small_h = max(2, round(height * small_w / width))
     if pro:
@@ -139,7 +154,7 @@ def prepare_masks(video_id):
     rate = _probe(source)
     path = Path(video_store.get_video_dir(video_id)) / "input" / "huaha-masks.json"
     state = Path(source).stat()
-    signature = ["pro-source-pixels-v1" if pro else "visual-detector-v3", str(source), state.st_size, state.st_mtime_ns, str(rate), cues]
+    signature = ["pro-color-bands-v2" if pro else "visual-detector-v3", str(source), state.st_size, state.st_mtime_ns, str(rate), cues]
     try:
         cached = json.loads(path.read_text(encoding="utf-8"))
         if cached.get("signature") == signature and (video.files or {}).get("huaha_masks"):
@@ -161,7 +176,15 @@ def prepare_masks(video_id):
     started = time.monotonic()
     video_store.update_video(video_id, status="processing", step="huaha_masks", progress=0,
                              step_detail="Đang nhận diện vùng phụ đề")
-    for frame_no, frame in enumerate(_frames(source, small_w, small_h, rate)):
+    frames = _frames(source, small_w, small_h, rate)
+    if pro:
+        from itertools import islice
+        frames = _pro_frames(islice(frames, resume_frame, None), video_id)
+    for frame_no, item in enumerate(frames, start=resume_frame if pro else 0):
+        if pro:
+            frame, regions, device_detail = item
+        else:
+            frame = item
         check_cancellation(video_id)
         t = float(Fraction(frame_no, 1) / rate)
         if frame_no < resume_frame:
@@ -173,6 +196,9 @@ def prepare_masks(video_id):
                    if elapsed_video > 1 else None)
             speed = elapsed_video / max(.001, now - started)
             detail = f"Đang nhận diện phụ đề · {_clock(t)} / {_clock(duration)}"
+            if pro:
+                total = max(frame_no + 1, round(duration * float(rate)))
+                detail += f" · {frame_no + 1}/{total} khung · {device_detail}"
             if eta is not None:
                 detail += f" · {speed:.1f}× · còn ~{_clock(eta)}"
             video_store.update_video(video_id, progress=min(99, max(0, int(100*t/duration))),
@@ -188,7 +214,7 @@ def prepare_masks(video_id):
             if index >= len(cues) or t < float(cues[index]["start"]):
                 continue
         if pro:
-            region = pro_tracker.locate(frame)
+            region = enclosing_region(regions) if regions else None
         else:
             signature_now = (_glyph_signature(frame, reference_region)
                              if reference_region is not None and reference_cue == index else None)
@@ -203,10 +229,13 @@ def prepare_masks(video_id):
                 reference = _glyph_signature(frame, region) if region is not None else None
         if region is None:
             continue
-        if masks and masks[-1]["end_frame"] == frame_no and masks[-1]["region"] == list(region):
+        bands = [list(r) for r in regions] if pro else None
+        if (masks and masks[-1]["end_frame"] == frame_no and masks[-1]["region"] == list(region)
+                and (not pro or masks[-1].get("regions") == bands)):
             masks[-1]["end_frame"] += 1
         else:
-            masks.append({"start_frame": frame_no, "end_frame": frame_no + 1, "region": list(region)})
+            masks.append({"start_frame": frame_no, "end_frame": frame_no + 1, "region": list(region),
+                          **({"regions": bands} if pro else {})})
     if not masks:
         raise ValueError("Không nhận diện được vùng chữ trong thời gian SRT. Hãy kiểm tra gói OCR và video nguồn.")
     atomic_json(path, {"signature": signature, "rate": str(rate), "masks": masks}, indent=None)
@@ -229,10 +258,11 @@ def render_masks(video_id, source, destination):
     from haizflow.services.ocr_regions import normalized_blur_strength
     document = editor_documents.load(video_id)
     clip = next((c for c in document.clips if c.clip_id == ocr_layers.PRIMARY_CLIP), None) if document else None
-    strength = normalized_blur_strength(clip.metadata.get("blur_strength") if clip else 200)
+    strength = normalized_blur_strength(clip.metadata.get("blur_strength", 200) if clip else 200)
     from haizflow.services.huaha_automation import is_pro
     pro = is_pro(getattr(video, "project_key", None))
-    white = max(0, min(100, int(clip.metadata.get("white_opacity", 15)))) if pro and clip else (15 if pro else 0)
+    from haizflow.pipeline.huaha_pro import band_settings
+    opacity, color = band_settings(clip.metadata if clip else {})
     payload = json.loads(Path(video.files["huaha_masks"]).read_text(encoding="utf-8"))
     rate = Fraction(payload["rate"])
     width, height = get_video_dimensions(source)
@@ -250,16 +280,20 @@ def render_masks(video_id, source, destination):
             time_ms = float(Fraction(frame_no, 1) / rate) * 1000
             active = not clip or clip.start_ms <= time_ms < clip.start_ms + clip.duration_ms
             if active and index < len(masks) and masks[index]["start_frame"] <= frame_no:
-                x, y, w, h = masks[index]["region"]
-                box = (int(width*x/100), int(height*y/100), min(width, round(width*(x+w)/100)),
-                       min(height, round(height*(y+h)/100)))
-                image = Image.fromarray(frame)
-                # Preset strength 200%, relative to the normal 100% radius.
-                crop = image.crop(box).filter(ImageFilter.GaussianBlur(radius=max(2, height * .012) * strength / 100))
-                if pro and white:
-                    from haizflow.pipeline.huaha_pro import tint
-                    crop = tint(crop, white)
-                image.paste(crop, box)
+                source_image = Image.fromarray(frame)
+                image = source_image.copy()
+                for region in masks[index].get("regions", [masks[index]["region"]]):
+                    x, y, w, h = region
+                    coordinate = round if pro else int
+                    box = (coordinate(width*x/100), coordinate(height*y/100), min(width, round(width*(x+w)/100)),
+                           min(height, round(height*(y+h)/100)))
+                    crop = image.crop(box)
+                    if pro:
+                        from haizflow.pipeline.huaha_pro import blur_strip
+                        crop = blur_strip(source_image, strength, opacity, color, box)
+                    else:
+                        crop = crop.filter(ImageFilter.GaussianBlur(radius=max(2, height * .012) * strength / 100))
+                    image.paste(crop, box)
                 proc.stdin.write(image.tobytes())
             else:
                 proc.stdin.write(frame.tobytes())

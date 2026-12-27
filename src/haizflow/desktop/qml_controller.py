@@ -5894,7 +5894,7 @@ class HaizFlowController(QObject):
         return changed
 
     @Slot(str, int, result=bool)
-    def setHoaHaProWhiteOpacity(self, clip_id, opacity):
+    def setHoaHaProBandOpacity(self, clip_id, opacity):
         from haizflow.services import huaha_automation, ocr_layers
         video = self._selected_video()
         if (not video or not huaha_automation.is_pro(video.project_key)
@@ -5903,8 +5903,30 @@ class HaizFlowController(QObject):
         def update(document):
             clip = editor_documents.clip_by_id(document, clip_id)
             if clip and not self._editor_track_locked(document, clip.track_id):
-                clip.metadata["white_opacity"] = max(0, min(100, int(opacity)))
+                clip.metadata["huaha_color_band"] = True
+                clip.metadata["band_opacity"] = max(0, min(100, int(opacity)))
         changed = self._apply_editor_mutation("huaha_pro_white", update, merge_key="huaha-pro-white")
+        if changed:
+            self.selectedVideoChanged.emit()
+        return changed
+
+    @Slot(str, str, result=bool)
+    def setHoaHaProBandColor(self, clip_id, color):
+        import re
+        from haizflow.services import huaha_automation, ocr_layers
+        video = self._selected_video()
+        if (not video or not huaha_automation.is_pro(video.project_key)
+                or clip_id != ocr_layers.PRIMARY_CLIP or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+            return False
+        def update(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if clip and not self._editor_track_locked(document, clip.track_id):
+                from haizflow.pipeline.huaha_pro import band_settings
+                strength, _ = band_settings(clip.metadata)
+                clip.metadata["band_opacity"] = strength
+                clip.metadata["huaha_color_band"] = True
+                clip.metadata["band_color"] = color.upper()
+        changed = self._apply_editor_mutation("huaha_pro_band_color", update, merge_key="huaha-pro-band-color")
         if changed:
             self.selectedVideoChanged.emit()
         return changed

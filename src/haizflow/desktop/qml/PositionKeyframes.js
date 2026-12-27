@@ -61,6 +61,21 @@ function maskRegionAt(layer, absoluteMs) {
     return geometry;
 }
 
+function maskRegionsAt(layer, absoluteMs) {
+    if (layer.frame_masks === undefined)
+        return [maskRegionAt(layer, absoluteMs)];
+    const frame = Math.floor(absoluteMs * Number(layer.mask_rate) / 1000);
+    const masks = layer.frame_masks;
+    let lo = 0, hi = masks.length;
+    while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (Number(masks[mid].end_frame) <= frame) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo >= masks.length || Number(masks[lo].start_frame) > frame) return [];
+    return masks[lo].regions || [masks[lo].region];
+}
+
 function near(points, localMs) {
     let closest = -1;
     let gap = 25;

@@ -60,9 +60,9 @@ def _components(binary):
     return [bounds[i] for i in range(len(parents)) if find(i) == i]
 
 
-def detect_region(frame, session=None):
+def detector_image(frame):
     import numpy as np
-    from PIL import Image, ImageFilter
+    from PIL import Image
 
     height, width = frame.shape[:2]
     # Infer only in the lower half, where subtitle candidates are accepted.
@@ -70,16 +70,37 @@ def detect_region(frame, session=None):
     crop_height = height - top
     scale = min(640 / min(width, crop_height), 896 / max(width, crop_height))
     w, h = max(32, round(width * scale / 32) * 32), max(32, round(crop_height * scale / 32) * 32)
-    image = Image.fromarray(frame[top:]).resize((w, h), Image.Resampling.BILINEAR)
+    return np.asarray(Image.fromarray(frame[top:]).resize((w, h), Image.Resampling.BILINEAR))
+
+
+def detect_region(frame, session=None, *, separate_lines=False):
+    import numpy as np
+    height, width = frame.shape[:2]
+    image = detector_image(frame)
     # RapidOCR's detector expects BGR, normalized with mean and std of 0.5.
     pixels = np.asarray(image, dtype=np.float32)[:, :, ::-1] / 127.5 - 1
     tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
     session = session or detector()
     probability = session.run(None, {session.get_inputs()[0].name: tensor})[0][0, 0]
+    return regions_from_probability(probability, width, height, separate_lines=separate_lines)
+
+
+def regions_from_probability(probability, width, height, *, separate_lines=False):
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    top = int(height * .50)
+    crop_height = height - top
     mh, mw = probability.shape
     # Join characters on a line before selecting plausible subtitle boxes.
     mask = Image.fromarray((probability >= .35).astype(np.uint8) * 255)
-    mask = np.asarray(mask.filter(ImageFilter.MaxFilter(7))) > 0
+    if separate_lines:
+        # Join characters horizontally without joining adjacent subtitle rows.
+        mask = np.asarray(mask.filter(ImageFilter.MaxFilter(3))) > 0
+        padded = np.pad(mask, ((0, 0), (3, 3)))
+        mask = np.logical_or.reduce([padded[:, i:i + mask.shape[1]] for i in range(7)])
+    else:
+        mask = np.asarray(mask.filter(ImageFilter.MaxFilter(7))) > 0
     candidates = []
     for x, y, r, b in _components(mask):
         bw, bh = (r - x) / mw, (b - y) / mh
@@ -96,6 +117,27 @@ def detect_region(frame, session=None):
     ax, ay, ar, ab, _ = anchor
     selected = [c for c in candidates if abs((c[1] + c[3] - ay - ab) / (2 * mh)) <= .09
                 and abs((c[0] + c[2] - ax - ar) / (2 * mw)) <= .15]
+    if separate_lines:
+        # Adjacent lines can be farther apart than the fixed center-distance
+        # threshold, especially in short or widely spaced subtitles. Compare
+        # the gap to the line height and retain at most the nearest line on
+        # each side of the anchor.
+        neighbours = [c for c in candidates if c != anchor
+                      and abs((c[0] + c[2] - ax - ar) / (2 * mw)) <= .15
+                      and max(0, c[1] - ab, ay - c[3]) <= 2 * max(ab-ay, c[3]-c[1])]
+        above = [c for c in neighbours if c[3] <= ay]
+        below = [c for c in neighbours if c[1] >= ab]
+        selected = [anchor]
+        if above:
+            selected.append(max(above, key=lambda c: c[3]))
+        if below:
+            selected.append(min(below, key=lambda c: c[1]))
+        def normalized(box):
+            x, y, r, b = box
+            return tuple(100*v for v in (x/mw, (top+y/mh*crop_height)/height,
+                                         (r-x)/mw, (b-y)/mh*crop_height/height))
+        return [normalized((max(0, x-2), max(0, y-1), min(mw, r+2), min(mh, b+1)))
+                for x, y, r, b, _ in sorted(selected, key=lambda c: c[1])]
     x, y = max(0, min(c[0] for c in selected) - 2), max(0, min(c[1] for c in selected) - 2)
     r, b = min(mw, max(c[2] for c in selected) + 2), min(mh, max(c[3] for c in selected) + 2)
     return tuple(round(v, 5) for v in (100*x/mw, 100*(top+y/mh*crop_height)/height,

@@ -93,15 +93,22 @@ Rectangle {
         const strengthGesture = root.blurStrengthGesture;
         return root.liveBlurLayers.filter(layer => ms >= Number(layer.start_ms)
             && ms < Number(layer.start_ms) + Number(layer.duration_ms))
-            .map(layer => {
-                const region = gesture && gesture.id === layer.clip_id ? gesture.region : Automation.maskRegionAt(layer, ms);
+            .reduce((all, layer) => {
+                const regions = gesture && gesture.id === layer.clip_id ? [gesture.region] : Automation.maskRegionsAt(layer, ms);
                 const strength = strengthGesture && strengthGesture.id === layer.clip_id
                     ? strengthGesture.strength : layer.blur_strength;
                 const settings = {};
                 if (strength !== undefined) settings.blur_strength = strength;
                 if (layer.white_opacity !== undefined) settings.white_opacity = layer.white_opacity;
-                return Object.assign({}, region, settings);
-            }).filter(region => Number(region.width_percent || 0) > 0 && Number(region.height_percent || 0) > 0);
+                if (layer.color_band) {
+                    settings.color_band = true;
+                    settings.band_color = layer.band_color;
+                    settings.band_opacity = layer.band_opacity;
+                }
+                for (const region of regions)
+                    all.push(Object.assign({}, region, settings));
+                return all;
+            }, []).filter(region => Number(region.width_percent || 0) > 0 && Number(region.height_percent || 0) > 0);
     }
     readonly property bool waitingForLiveBlurBase: resultFallbackBaked && !allowBakedResultFallback
         && resultBlurRegions.length > 0

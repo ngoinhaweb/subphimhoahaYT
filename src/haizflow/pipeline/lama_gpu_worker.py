@@ -46,7 +46,10 @@ def main():
     options = ort.SessionOptions()
     options.intra_op_num_threads = 2
     options.inter_op_num_threads = 1
-    for key, path in zip(("lama", "detector"), sys.argv[1:3]):
+    regions_only = len(sys.argv) > 1 and sys.argv[1] == "--regions-only"
+    detector_only = len(sys.argv) > 1 and sys.argv[1] == "--detector-only"
+    models = [("detector", sys.argv[2])] if detector_only or regions_only else zip(("lama", "detector"), sys.argv[1:3])
+    for key, path in models:
         session = ort.InferenceSession(path, sess_options=options, providers=[
             ("CUDAExecutionProvider", {"device_id": 0, "cudnn_conv_algo_search": "HEURISTIC"})])
         session.disable_fallback()
@@ -59,6 +62,18 @@ def main():
             request = receive(inp)
         except EOFError:
             return
+        if regions_only:
+            from haizflow.pipeline.huaha_detector import regions_from_probability
+            shape = request["shape"]
+            if len(shape) != 3 or shape[2] != 3 or not (0 < shape[0] * shape[1] <= 4_000_000):
+                raise ValueError("Invalid detector image shape")
+            image = np.frombuffer(read_exact(inp, int(np.prod(shape))), dtype=np.uint8).reshape(shape)
+            tensor = np.ascontiguousarray((image[:, :, ::-1].astype(np.float32) / 127.5 - 1).transpose(2, 0, 1)[None])
+            session = sessions["detector"]
+            probability = session.run(None, {session.get_inputs()[0].name: tensor})[0][0, 0]
+            regions = regions_from_probability(probability, request["width"], request["height"], separate_lines=True)
+            send(out, {"regions": regions or []})
+            continue
         arrays = {}
         for name, shape in request["shapes"].items():
             count = int(np.prod(shape))
