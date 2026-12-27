@@ -6,11 +6,37 @@ import time
 from pathlib import Path
 
 
+def preview_bands(source, seconds, frame, regions):
+    """Use the same adjacent-frame confirmation as export."""
+    from fractions import Fraction
+    from haizflow.pipeline.cleanframe_regions import probe_media, read_frame
+    from haizflow.pipeline.huaha_gaussian import detect_bands
+    from haizflow.pipeline.gaussian_gate import confirmed_frames, restrict_bands
+    info = probe_media(source)
+    stream = next(s for s in info['streams'] if s['codec_type'] == 'video')
+    rate = float(Fraction(stream['avg_frame_rate']))
+    if rate <= 0:
+        raise ValueError('Tốc độ khung hình không hợp lệ.')
+    neighbors = []
+    if seconds >= 1/rate:
+        neighbors.append(read_frame(source, max(0, seconds - 1/rate)))
+    neighbors.append(frame)
+    try:
+        neighbors.append(read_frame(source, seconds + 1/rate))
+    except ValueError:
+        pass  # Last frame.
+    height, width = frame.shape[:2]
+    candidates = ((f, detect_bands(f)) for f in neighbors)
+    for f, bands in confirmed_frames(candidates):
+        if f is frame:
+            return restrict_bands(bands, regions, seconds, width, height)
+    return []
+
+
 def make_preview(request):
     from PIL import Image
-    from haizflow.pipeline.cleanframe_regions import read_frame, normalize_regions
-    from haizflow.pipeline.huaha_gaussian import apply_bands, detect_bands, settings_from_mode
-    from haizflow.pipeline.huaha_pro import expand_bounds
+    from haizflow.pipeline.cleanframe_regions import read_frame
+    from haizflow.pipeline.huaha_gaussian import apply_bands, settings_from_mode
     from haizflow.pipeline.lama_removal import region_box
 
     source, seconds, mode = request['source'], request['seconds'], request['mode']
@@ -20,29 +46,18 @@ def make_preview(request):
     frame = read_frame(source, seconds)
     height, width = frame.shape[:2]
     detected, error = [], ''
-    if not processed and not regions:
-        try:
-            detected = [list(band) for band in detect_bands(frame)]
-            # Validate before sending coordinates to QML.
-            for band in detected:
-                region_box(band, width, height)
-        except Exception as exc:
-            detected = []
-            error = 'Không nhận diện được phụ đề. Kiểm tra gói tài nguyên. ' + str(exc)
+    try:
+        bands = preview_bands(source, seconds, frame, regions)
+        detected = [list(band) for band in bands]
+        for band in detected:
+            region_box(band, width, height)
+    except Exception as exc:
+        bands, detected = [], []
+        error = 'Không nhận diện được phụ đề. Kiểm tra gói tài nguyên. ' + str(exc)
+        if processed:
+            raise RuntimeError(error) from exc
     if processed:
         Image.fromarray(frame).save(target + '.source.png', 'PNG')
-        if not regions:
-            boxes = [region_box(band, width, height) for band in detect_bands(frame)]
-        else:
-            boxes = []
-            for item in regions:
-                normalized = normalize_regions([item], width, height, 1e12)[0]
-                if normalized['start'] <= seconds < normalized['end']:
-                    box = normalized['box']
-                    boxes.append(box if isinstance(item, dict) and item.get('padded')
-                                 else expand_bounds(box, width, height))
-        bands = [(100*x/width, 100*y/height, 100*(r-x)/width, 100*(b-y)/height)
-                 for x,y,r,b in boxes]
         frame = apply_bands(frame, bands, settings_from_mode(mode))
     Image.fromarray(frame).save(target, 'PNG')
     return {'kind': 'preview', 'path': target, 'processed': processed,

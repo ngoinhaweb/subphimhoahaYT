@@ -13,7 +13,7 @@ def test_preview_source_and_processed_use_same_frame(monkeypatch, tmp_path):
 
     frame = np.random.default_rng(1).integers(0, 256, (100, 200, 3), dtype=np.uint8)
     monkeypatch.setattr(cleanframe_regions, 'read_frame', lambda *_: frame.copy())
-    monkeypatch.setattr(huaha_gaussian, 'detect_bands', lambda _: [(10, 60, 50, 12), (15, 75, 40, 12)])
+    monkeypatch.setattr(preview, 'preview_bands', lambda *args: [(10, 80, 50, 8), (15, 90, 40, 8)])
     target = str(tmp_path / 'frame.png')
     request = dict(source='video.mp4', seconds=0, mode='sub-gaussian:170:20:#000000',
                    regions=[], processed=False, target=target)

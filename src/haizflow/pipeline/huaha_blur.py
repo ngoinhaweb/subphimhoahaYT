@@ -40,6 +40,9 @@ class SubtitleBlur:
 
 
 def render_blur(source, destination, regions=None, progress=lambda *a: None, stop=None, pause=None, gaussian=None, statistics=None):
+    if gaussian is not None:
+        from haizflow.pipeline.gaussian_lossless import render_gaussian
+        return render_gaussian(source, destination, regions, gaussian, progress, stop, pause, statistics)
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination or destination.exists():
         raise ValueError("Hãy chọn tệp đầu ra mới để giữ nguyên video gốc.")

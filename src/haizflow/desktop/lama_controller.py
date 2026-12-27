@@ -500,7 +500,8 @@ class LamaController(QObject):
             return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
         self._percent = data["percent"]
-        stage = {"initializing": "Đang khởi tạo " + data.get("backend", ""),
+        stage = {"checking": "Đang kiểm tra dấu thời gian video",
+                 "initializing": "Đang khởi tạo " + data.get("backend", ""),
                  "processing": "Đang xử lý " + data.get("backend", ""), "finalizing": "Đang hoàn tất video",
                  "complete": "Hoàn tất"}.get(data["stage"], "Đang xử lý")
         self._message = (f'{stage} · {data["frame"]:,}/{data["total"]:,} khung hình · '
