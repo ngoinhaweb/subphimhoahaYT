@@ -110,9 +110,9 @@ class ProDetectorPool:
 
     def calibrate(self, frames, check_cancel):
         """Measure the available CUDA concurrency on source frames before the long scan."""
-        if len(self.workers) < 2 or not frames:
+        if not self.workers or not frames:
             return
-        from haizflow.pipeline.huaha_pro import refine_lines
+        from haizflow.pipeline.huaha_pro import detect_lines, refine_lines
 
         def run(pair):
             worker, frame = pair
@@ -129,12 +129,29 @@ class ProDetectorPool:
                 pairs = [(self.workers[i % count], frame) for i, frame in enumerate(frames * 2)]
                 list(self.executor.map(run, pairs))
                 timings.append(time.perf_counter() - start)
+            # IPC and CPU postprocessing can dominate on small inputs. Use
+            # the same sample and workload to avoid a slower CUDA path.
+            detect_lines(frames[0])
+            start = time.perf_counter()
+            for frame in frames * 2:
+                check_cancel()
+                detect_lines(frame)
+            cpu_elapsed = time.perf_counter() - start
         except Exception:
             # Normal detection retries failed workers on CPU, with cancellation
             # still checked by the caller.
             check_cancel()
             return
         best = min(timings)
+        if cpu_elapsed < best * .85:
+            self.executor.shutdown(wait=True)
+            self.executor = None
+            for worker in self.workers:
+                worker.close()
+            self.workers = []
+            self.available = queue.Queue()
+            self.detail = "CPU · nhanh hơn CUDA trên mẫu thử"
+            return
         count = next(i + 1 for i, elapsed in enumerate(timings) if elapsed <= best * 1.05)
         if count < len(self.workers):
             for worker in self.workers[count:]:
@@ -163,6 +180,11 @@ class ProDetectorPool:
         sample = [first, *islice(frames, sample_count - 1)]
         self.calibrate(sample, check_cancel)
         frames = chain(sample, frames)
+        if not self.executor:
+            for frame in frames:
+                check_cancel()
+                yield frame, self.detect(frame)
+            return
         pending = deque()
         # Bound decoded RGB frames to roughly 96 MiB, with at least one per worker.
         for frame in frames:

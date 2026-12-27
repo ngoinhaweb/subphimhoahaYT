@@ -87,3 +87,29 @@ def test_failed_cuda_worker_retries_on_cpu(monkeypatch):
     assert pool.detect(np.zeros((10, 10, 3), dtype=np.uint8)) == ["cpu"]
     assert worker.closed and "CPU" in pool.detail
     assert pool.detect(np.zeros((10, 10, 3), dtype=np.uint8)) == ["cpu"]
+
+
+def test_calibration_selects_cpu_when_measurably_faster(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from haizflow.pipeline import huaha_pro_gpu
+
+    class Worker:
+        closed = False
+
+        def regions(self, frame):
+            return []
+
+        def close(self):
+            self.closed = True
+
+    worker = Worker()
+    pool = ProDetectorPool()
+    pool.workers = [worker]
+    pool.executor = ThreadPoolExecutor(max_workers=1)
+    monkeypatch.setattr(huaha_pro, "refine_lines", lambda *_: [])
+    monkeypatch.setattr(huaha_pro, "detect_lines", lambda _: ["cpu"])
+    times = iter([0, 10, 10, 11])
+    monkeypatch.setattr(huaha_pro_gpu.time, "perf_counter", lambda: next(times))
+    pool.calibrate([np.zeros((10, 10, 3), dtype=np.uint8)], lambda: None)
+    assert pool.executor is None and worker.closed
+    assert pool.detect(None) == ["cpu"]
