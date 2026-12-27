@@ -95,12 +95,19 @@ class _WorkspaceWorker(QObject):
                                 for x, y, r, b in tracked_boxes]
             if mode == "sub" and not processed and not regions:
                 try:
-                    from haizflow.pipeline.huaha_detector import detect_region
-                    box = detect_region(frame)
-                    if box:
-                        from haizflow.pipeline.huaha_detector import expand_subtitle_box
-                        h, w = frame.shape[:2]
-                        detected.append(list(expand_subtitle_box(box, w, h)))
+                    if blur_only:
+                        from haizflow.pipeline.huaha_detector import detect_region, expand_subtitle_box
+                        box = detect_region(frame)
+                        if box:
+                            h, w = frame.shape[:2]
+                            detected.append(list(expand_subtitle_box(box, w, h)))
+                    else:
+                        from haizflow.pipeline.huaha_lama_inpainting import subtitle_box
+                        box = subtitle_box(frame)
+                        if box:
+                            x, y, r, b = box
+                            h, w = frame.shape[:2]
+                            detected.append([100*x/w, 100*y/h, 100*(r-x)/w, 100*(b-y)/h])
                 except Exception as exc:
                     detection_error = "Không nhận diện được phụ đề. Kiểm tra gói tài nguyên. " + str(exc)
             if processed:
@@ -109,18 +116,26 @@ class _WorkspaceWorker(QObject):
                 from haizflow.core.paths import models_dir
                 from haizflow.services.resource_packs import ResourcePackManager
                 from haizflow.pipeline.lama_removal import LamaInpainter, region_box
+                from haizflow.pipeline.huaha_lama_inpainting import SubtitleInpainter, subtitle_box, subtitle_mask
                 from haizflow.pipeline.huaha_detector import detect_region
                 if not blur_only:
                     ResourcePackManager().verify_installed("model-lama-inpainting")
                 height, width = frame.shape[:2]
-                found = detect_region(frame) if (mode == "sub" and not regions) or protect else None
-                if found and mode == "sub":
-                    from haizflow.pipeline.huaha_detector import expand_subtitle_box
-                    found = expand_subtitle_box(found, width, height)
+                found = detect_region(frame) if protect else None
                 protected = region_box(found, width, height) if found and protect and mode in ("watermark", "logo") else None
-                boxes = tracked_boxes if tracked_boxes is not None else ([region_box(found, width, height)] if found else []) if mode == "sub" and not regions else [
-                    item["box"] for item in normalize_regions(regions, width, height, 1e12)
-                    if item["start"] <= seconds < item["end"]]
+                if tracked_boxes is not None:
+                    boxes = tracked_boxes
+                elif mode == "sub" and not regions:
+                    if blur_only:
+                        from haizflow.pipeline.huaha_detector import expand_subtitle_box
+                        found = detect_region(frame)
+                        boxes = [region_box(expand_subtitle_box(found, width, height), width, height)] if found else []
+                    else:
+                        found = subtitle_box(frame)
+                        boxes = [found] if found else []
+                else:
+                    boxes = [item["box"] for item in normalize_regions(regions, width, height, 1e12)
+                             if item["start"] <= seconds < item["end"]]
                 if blur_only:
                     from haizflow.pipeline.huaha_blur import blur_frame
                     for box in boxes:
@@ -128,10 +143,20 @@ class _WorkspaceWorker(QObject):
                         frame = blur_frame(frame, (100*x/width,100*y/height,100*(r-x)/width,100*(b-y)/height))
                 else:
                     inpainter = LamaInpainter(models_dir() / "lama/lama_fp32.onnx")
-                    for box in boxes: frame = inpainter.apply(frame, box, protected)
+                    use_subtitle_inpainting = mode == "sub" and (not regions or tracked_boxes is not None)
+                    subtitle_inpainter = SubtitleInpainter(inpainter.session) if use_subtitle_inpainting else None
+                    if subtitle_inpainter:
+                        mask = subtitle_mask((width, height), boxes)
+                        overlay = Image.new("RGBA", (width, height), (255, 55, 55, 0))
+                        overlay.putalpha(mask.point(lambda value: round(value * .45)))
+                        overlay.save(target + ".mask.png", "PNG")
+                    for box in boxes:
+                        frame = (subtitle_inpainter.apply(frame, box) if subtitle_inpainter
+                                 else inpainter.apply(frame, box, protected))
             from PIL import Image
             Image.fromarray(frame).save(target, "PNG")
-            self.result.emit({"kind": "preview", "path": target, "processed": processed, "detected": detected})
+            self.result.emit({"kind": "preview", "path": target, "processed": processed, "detected": detected,
+                              "mask": bool(processed and Path(target + ".mask.png").exists())})
             self.finished.emit(detection_error or "Đã cập nhật xem trước.", not bool(detection_error))
         except Exception as exc:
             self.finished.emit(str(exc), False)
@@ -150,6 +175,7 @@ class LamaController(QObject):
         self._duration = 0.0
         self._width = self._height = 1
         self._preview_url = ""
+        self._mask_url = ""
         self._original_url = ""
         self._activity = ""
         self._audio_outputs = []
@@ -177,6 +203,8 @@ class LamaController(QObject):
     def duration(self): return self._duration
     @Property(str, notify=changed)
     def previewUrl(self): return self._preview_url
+    @Property(str, notify=changed)
+    def maskUrl(self): return self._mask_url
     @Property("QVariantList", notify=changed)
     def detectedBoxes(self): return self._detected_boxes
     @Property(str, notify=changed)
@@ -204,6 +232,7 @@ class LamaController(QObject):
             self._duration = float(data["format"].get("duration") or 0)
             if self._duration <= 0: raise ValueError("Không xác định được thời lượng.")
             self._preview_url = ""
+            self._mask_url = ""
             self._original_url = ""
             self._detected_boxes = []
             self._message = "Đã mở video."
@@ -237,8 +266,11 @@ class LamaController(QObject):
             if result["processed"]:
                 self._original_url = QUrl.fromLocalFile(result["path"] + ".source.png").toString()
                 self._preview_url = url
+                self._mask_url = (QUrl.fromLocalFile(result["path"] + ".mask.png").toString()
+                                  if result.get("mask") else "")
             else:
                 self._original_url = url
+                self._mask_url = ""
                 self._detected_boxes = result.get("detected", [])
         else:
             self._audio_outputs = result["outputs"]
@@ -247,7 +279,9 @@ class LamaController(QObject):
     @Slot(str, float, str, "QVariantList", bool, bool, result=bool)
     def preview(self, source, seconds, mode, regions, protect, processed):
         if self._busy or not source: return False
-        if processed: self._preview_url = ""
+        if processed:
+            self._preview_url = ""
+            self._mask_url = ""
         self._preview_number += 1
         target = str(Path(self._preview_dir.name) / f"frame-{self._preview_number}.png")
         return self._workspace_task("preview", (source, seconds, mode, regions, protect, processed, target))

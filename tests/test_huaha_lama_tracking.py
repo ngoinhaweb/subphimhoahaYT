@@ -1,26 +1,42 @@
 import numpy as np
+from PIL import Image, ImageDraw
 
-from haizflow.pipeline.huaha_detector import expand_subtitle_box
-from haizflow.pipeline.huaha_lama_tracking import SubtitleRegionTracker
-from haizflow.pipeline.lama_removal import region_box
+from haizflow.pipeline.huaha_lama_inpainting import (
+    SubtitleInpainter, VerifiedSubtitleTracker, outlined_text_bounds, subtitle_box, subtitle_mask,
+)
 
 
-def test_padded_selection_moves_without_growing(monkeypatch):
+def test_outline_is_included_before_four_pixel_padding(monkeypatch):
     from haizflow.pipeline import huaha_detector
-    monkeypatch.setattr(huaha_detector, "detect_region", lambda frame: None)
-    rng = np.random.default_rng(42)
-    frame = np.zeros((100, 160, 3), dtype=np.uint8)
-    frame[60:76, 50:90] = rng.integers(0, 256, (16, 40, 3), dtype=np.uint8)
-    padded = region_box(expand_subtitle_box((31.25, 60, 25, 16), 160, 100), 160, 100)
-    assert padded == (46, 56, 94, 80)
-    tracker = SubtitleRegionTracker()
-    assert tracker.locate(frame, padded) == padded
-    moved = np.zeros_like(frame)
-    moved[63:79, 55:95] = frame[60:76, 50:90]
-    assert tracker.locate(moved, padded) == (51, 59, 99, 83)
-    assert tracker.locate(np.zeros_like(frame), padded) is None
+
+    image = Image.new("RGB", (160, 100), (120, 110, 100))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((47, 57, 102, 78), fill="black")
+    draw.rectangle((50, 60, 99, 75), fill="white")
+    monkeypatch.setattr(huaha_detector, "detect_region", lambda _: (31.25, 60, 31.25, 16))
+    frame = np.asarray(image)
+    assert outlined_text_bounds(frame, (50, 60, 100, 76)) == (47, 57, 103, 79)
+    assert subtitle_box(frame) == (43, 53, 107, 83)
 
 
-def test_padding_clips_at_frame_edges():
-    box = region_box(expand_subtitle_box((0, 0, 10, 10), 100, 100), 100, 100)
-    assert box == (0, 0, 14, 14)
+def test_tracking_skips_frames_without_detected_text(monkeypatch):
+    from haizflow.pipeline import huaha_lama_inpainting as module
+
+    monkeypatch.setattr(module, "subtitle_box", lambda frame, box: box if frame.any() else None)
+    tracker = VerifiedSubtitleTracker()
+    box = (10, 20, 50, 40)
+    assert tracker.locate(np.ones((50, 60, 3), dtype=np.uint8), box) == box
+    assert tracker.locate(np.zeros((50, 60, 3), dtype=np.uint8), box) is None
+
+
+def test_tiled_inpainting_preserves_pixels_outside_mask():
+    class Session:
+        def run(self, names, inputs):
+            return [np.full((1, 3, 512, 512), 100, dtype=np.float32)]
+
+    frame = np.zeros((120, 600, 3), dtype=np.uint8)
+    box = (20, 70, 580, 100)
+    mask = np.asarray(subtitle_mask((600, 120), [box])) > 0
+    result = SubtitleInpainter(Session()).apply(frame, box)
+    assert np.all(result[mask] == 100)
+    assert np.array_equal(result[~mask], frame[~mask])

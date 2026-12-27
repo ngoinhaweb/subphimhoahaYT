@@ -49,6 +49,7 @@ Item {
     property var audioPaths: []
     property string pendingStage: ""
     property bool blurSelected: true
+    property bool showLamaMask: false
     readonly property var modes: [blurSelected ? "sub-blur" : "sub", "logo", "watermark"]
     readonly property var currentBox: selected >= 0 && selected < regions.length ? regions[selected].box : [0,0,0,0]
     signal packagesRequested()
@@ -237,6 +238,13 @@ Item {
                     fillMode: Image.PreserveAspectFit
                     cache: false
                     asynchronous: true
+                }
+                Image {
+                    anchors.fill: parent
+                    source: lama.maskUrl
+                    fillMode: Image.PreserveAspectFit
+                    cache: false
+                    visible: root.showLamaMask && root.processed && !root.playback && !!lama.maskUrl
                 }
 
                 visible: root.focusPane !== 2
@@ -486,6 +494,12 @@ Item {
                 StudioButton { text: "Nguồn"; enabled: !lama.busy && !!root.sourcePath; onClicked: root.focusPane = root.processed ? 1 : 0 }
                 StudioButton { text: "Kết quả"; visible: root.processed; onClicked: root.focusPane = 2 }
                 StudioButton { text: "So sánh"; enabled: !lama.busy && !!root.sourcePath; onClicked: { root.focusPane = 0; if (!root.playback) root.refresh(true) } }
+                StudioCheckBox {
+                    visible: root.tab === 0 && !root.blurSelected && root.processed && !!lama.maskUrl
+                    text: qsTr("Hiện mặt nạ LaMa")
+                    checked: root.showLamaMask
+                    onToggled: root.showLamaMask = checked
+                }
                 StudioButton { text: "Chỉnh vùng"; visible: root.processed; enabled: !lama.busy; onClicked: { root.stopVideos(); root.refresh(false) } }
                 Item { Layout.fillWidth: true }
             }

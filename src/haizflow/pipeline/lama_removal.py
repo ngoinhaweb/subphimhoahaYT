@@ -167,9 +167,10 @@ class LamaInpainter:
 def remove_video(source, destination, mode, region, model_path, progress=lambda *args: None,
                  stop=None, pause=None, protect_subtitles=False):
     from haizflow.pipeline.huaha_masks import _frames
-    from haizflow.pipeline.huaha_detector import detect_region, expand_subtitle_box
+    from haizflow.pipeline.huaha_detector import detect_region
     from haizflow.pipeline.cleanframe_regions import LocalTracker, normalize_regions
-    from haizflow.pipeline.huaha_lama_tracking import SubtitleRegionTracker
+    from haizflow.pipeline.huaha_lama_inpainting import (
+        SubtitleInpainter, VerifiedSubtitleTracker, subtitle_box)
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination or destination.exists():
         raise ValueError("Hãy chọn tệp đầu ra mới để giữ nguyên video gốc.")
@@ -186,11 +187,13 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
         items = [region] if region and isinstance(region[0], (int, float)) else region
         if not items: raise ValueError("Hãy chọn ít nhất một vùng cần xóa.")
         regions = normalize_regions(items, width, height, duration)
-        tracker_type = SubtitleRegionTracker if mode == "sub" else LocalTracker
+        tracker_type = VerifiedSubtitleTracker if mode == "sub" else LocalTracker
         trackers = [tracker_type() if item["track"] else None for item in regions]
     else:
         regions, trackers = [], []
     inpainter = LamaInpainter(model_path)
+    use_subtitle_inpainting = mode == "sub" and (not regions or any(item["track"] for item in regions))
+    subtitle_inpainter = SubtitleInpainter(inpainter.session) if use_subtitle_inpainting else None
     fd, tmp = tempfile.mkstemp(prefix=".lama-", suffix=".mp4", dir=destination.parent)
     os.close(fd)
     proc = None
@@ -210,8 +213,8 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
                 time.sleep(.1)
             boxes, protected = [], None
             if mode == "sub" and not regions:
-                found = detect_region(frame)
-                if found: boxes.append(region_box(expand_subtitle_box(found, width, height), width, height))
+                found = subtitle_box(frame)
+                if found: boxes.append(found)
             else:
                 if mode in ("watermark", "logo") and protect_subtitles:
                     found = detect_region(frame)
@@ -223,7 +226,8 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
                         if box: boxes.append(box)
             output = frame
             for box in boxes:
-                output = inpainter.apply(output, box, protected)
+                output = (subtitle_inpainter.apply(output, box) if subtitle_inpainter
+                          else inpainter.apply(output, box, protected))
             proc.stdin.write(output.tobytes())
             now = time.monotonic()
             if now-last_time > .3:
