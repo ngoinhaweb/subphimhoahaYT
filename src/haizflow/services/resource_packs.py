@@ -90,11 +90,13 @@ ENGINE_REQUIRED_COMMANDS = {
         "runtime_probe",
     },
     "engine-vision-onnx": {"smoke_command", "rpc_command", "subtitle_ocr"},
+    "engine-lama-cuda": {"smoke_command", "rpc_command"},
 }
 ENGINE_PROFILE_BY_PACK = {
     "engine-cpu-py313": "cpu",
     "engine-cuda128-py313": "cuda128",
     "engine-vision-onnx": "vision",
+    "engine-lama-cuda": "lama-cuda",
 }
 
 
@@ -204,6 +206,12 @@ def built_in_pack_definitions() -> tuple[ResourcePackDefinition, ...]:
 
     from haizflow.services import douyin_component as browser
     definitions: list[ResourcePackDefinition] = [
+        ResourcePackDefinition(
+            pack_id="engine-lama-cuda", label="LaMa CUDA · Xóa sub bằng GPU NVIDIA",
+            group="processor", version="1", capability="engine", backend="gpu",
+            engine_modules=("onnxruntime",), download_size=2_000_000_000,
+            installed_size=2_600_000_000,
+        ),
         ResourcePackDefinition(
             pack_id="model-lama-inpainting", label="LaMa · Xóa sub, logo, watermark video",
             group="image", version="1", capability="inpainting", backend="cpu",
@@ -577,6 +585,8 @@ class ResourcePackManager:
             return False
 
     def _bundled_engine_available(self, definition: ResourcePackDefinition) -> bool:
+        if definition.pack_id == "engine-lama-cuda":
+            return False  # The isolated CUDA runtime must be installed and verified.
         if definition.capability == "browser":
             return False  # A Playwright import alone is not a usable browser.
         if not definition.engine_modules or not all(self._module_available(name) for name in definition.engine_modules):

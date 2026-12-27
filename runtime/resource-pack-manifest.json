@@ -34,6 +34,13 @@
       "sha256": "233733c12b587d36e66052bf2d401e23d1a7be0ccffcfdbeaf522c8eaed99647",
       "download_size": 104512881,
       "installed_size": 264662672
+    },
+    "engine-lama-cuda": {
+      "version": "1",
+      "offline_archive": "engine-lama-cuda-1.zip",
+      "sha256": "db09f06f5ac4d4dce7979114200b954d343ba9e542904a261542ef7cc3f871ac",
+      "download_size": 1763810191,
+      "installed_size": 2529985719
     }
   }
 }

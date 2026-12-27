@@ -6,6 +6,9 @@ import os
 import subprocess
 import tempfile
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from queue import Queue
 
 from haizflow.utils.ffmpeg import _binary
 
@@ -106,6 +109,19 @@ def _suggest_text_regions(source):
             for _,(x,y,r,b) in sorted(candidates, reverse=True)[:8]]
 
 
+def _cuda_workers():
+    """Use extra GPU workers only when there is room for separate ORT arenas."""
+    try:
+        free = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            timeout=3, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            stderr=subprocess.DEVNULL, text=True)
+        mib = int(free.splitlines()[0].strip())
+        return 3 if mib >= 20480 else 2 if mib >= 10240 else 1
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return 1
+
+
 class LamaInpainter:
     def __init__(self, model_path):
         import onnxruntime as ort
@@ -165,7 +181,7 @@ class LamaInpainter:
 
 
 def remove_video(source, destination, mode, region, model_path, progress=lambda *args: None,
-                 stop=None, pause=None, protect_subtitles=False):
+                 stop=None, pause=None, protect_subtitles=False, stats=None):
     from haizflow.pipeline.huaha_masks import _frames
     from haizflow.pipeline.huaha_detector import detect_region
     from haizflow.pipeline.cleanframe_regions import LocalTracker, normalize_regions
@@ -183,6 +199,14 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
     rate = Fraction(stream.get("avg_frame_rate") or "0/1")
     if rate <= 0: raise ValueError("Không xác định được tốc độ khung hình.")
     duration = float(data["format"].get("duration") or 0)
+    try:
+        total_frames = int(stream.get("nb_frames") or 0)
+    except (ValueError, TypeError):
+        total_frames = 0
+    total_frames = total_frames or max(1, round(duration * float(rate)))
+    if stats:
+        stats(dict(frame=0, total=total_frames, percent=0.0, fps=0.0, remaining=None,
+                   detected=0, skipped=0, stage="initializing", backend="GPU" if mode == "sub" else "CPU"))
     if mode != "sub" or region:
         items = [region] if region and isinstance(region[0], (int, float)) else region
         if not items: raise ValueError("Hãy chọn ít nhất một vùng cần xóa.")
@@ -191,9 +215,28 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
         trackers = [tracker_type() if item["track"] else None for item in regions]
     else:
         regions, trackers = [], []
-    inpainter = LamaInpainter(model_path)
-    use_subtitle_inpainting = mode == "sub" and (not regions or any(item["track"] for item in regions))
-    subtitle_inpainter = SubtitleInpainter(inpainter.session) if use_subtitle_inpainting else None
+    cuda = None
+    cuda_workers = []
+    available = Queue()
+    if mode == "sub":
+        from haizflow.core.paths import models_dir
+        from haizflow.core.model_integrity import verify_subtitle_ocr_models
+        from haizflow.pipeline.lama_cuda import LamaCuda
+        directory = verify_subtitle_ocr_models(models_dir() / "subtitle-ocr")
+        try:
+            for _ in range(_cuda_workers()):
+                worker = LamaCuda(model_path, Path(directory) / "subtitle-det.onnx")
+                cuda_workers.append(worker)
+                available.put(worker)
+        except Exception:
+            if not cuda_workers:
+                raise
+            # An additional CUDA arena can exceed the free VRAM reported by
+            # the driver. Continue with the already initialized GPU worker.
+        cuda = cuda_workers[0]
+        inpainter = None
+    else:
+        inpainter = LamaInpainter(model_path)
     fd, tmp = tempfile.mkstemp(prefix=".lama-", suffix=".mp4", dir=destination.parent)
     os.close(fd)
     proc = None
@@ -205,16 +248,95 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
                "-c:a", "aac", "-movflags", "+faststart", tmp]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        _previous, last_time = None, 0
-        for index, frame in enumerate(_frames(source, width, height, rate)):
+        started = last_time = time.monotonic()
+        paused_time = 0.0
+        detected_count = skipped_count = completed = 0
+        samples = deque([(started, 0)])
+
+        def report(final=False, stage="processing"):
+            active_now = time.monotonic() - paused_time
+            samples.append((active_now, completed))
+            while len(samples) > 2 and active_now - samples[1][0] >= 10:
+                samples.popleft()
+            elapsed = max(.001, active_now - samples[0][0])
+            speed = (completed - samples[0][1]) / elapsed
+            percent = 100.0 if final else min(99.9, 100 * completed / total_frames)
+            if stats:
+                stats(dict(frame=completed, total=total_frames, percent=percent, fps=speed,
+                           remaining=max(0, total_frames-completed)/speed if speed else None,
+                           detected=detected_count, skipped=skipped_count, stage=stage,
+                           backend="GPU" if cuda else "CPU"))
+            else:
+                progress(completed, int(percent))
+
+        def find_sub(index, frame, worker):
+            if not regions:
+                box = subtitle_box(frame, session=worker.detector)
+                return [box] if box else []
+            boxes = []
+            seconds = index / float(rate)
+            for item in regions:
+                if item["start"] <= seconds < item["end"]:
+                    box = subtitle_box(frame, item["box"], worker.detector)
+                    if box and not item["track"]:
+                        a, c, d, e = item["box"]
+                        box = (max(a, box[0]), max(c, box[1]), min(d, box[2]), min(e, box[3]))
+                        if box[0] >= box[2] or box[1] >= box[3]:
+                            box = None
+                    if box:
+                        boxes.append(box)
+            return boxes
+
+        def process_sub(index, frame):
+            worker = available.get()
+            try:
+                boxes = find_sub(index, frame, worker)
+                output = frame
+                if boxes:
+                    painter = SubtitleInpainter(worker.lama)
+                    for box in boxes:
+                        output = painter.apply(output, box)
+                return output, bool(boxes)
+            finally:
+                available.put(worker)
+
+        def ordered_frames():
+            frames = enumerate(_frames(source, width, height, rate))
+            if not cuda:
+                for index, frame in frames:
+                    yield index, frame, None
+                return
+            # Each GPU worker owns its CUDA sessions. Keep output ordered
+            # and bound decoded-frame memory, including on 4K sources.
+            workers = len(cuda_workers)
+            window = max(workers, min(workers * 2, (64 * 1024 * 1024) // max(1, width * height * 3)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                pending = deque()
+                for index, frame in frames:
+                    if stop and stop.is_set():
+                        raise InterruptedError("Đã hủy xử lý.")
+                    pending.append((index, pool.submit(process_sub, index, frame)))
+                    if len(pending) >= window:
+                        i, future = pending.popleft()
+                        image, found = future.result()
+                        yield i, image, found
+                while pending:
+                    i, future = pending.popleft()
+                    image, found = future.result()
+                    yield i, image, found
+
+        report()
+        for index, frame, detected_boxes in ordered_frames():
             if stop and stop.is_set(): raise InterruptedError("Đã hủy xử lý.")
-            while pause and pause.is_set():
-                if stop and stop.is_set(): raise InterruptedError("Đã hủy xử lý.")
-                time.sleep(.1)
+            if pause and pause.is_set():
+                pause_started = time.monotonic()
+                while pause.is_set():
+                    if stop and stop.is_set(): raise InterruptedError("Đã hủy xử lý.")
+                    time.sleep(.1)
+                paused_time += time.monotonic() - pause_started
             boxes, protected = [], None
-            if mode == "sub" and not regions:
-                found = subtitle_box(frame)
-                if found: boxes.append(found)
+            if mode == "sub":
+                boxes = [True] if detected_boxes else []
             else:
                 if mode in ("watermark", "logo") and protect_subtitles:
                     found = detect_region(frame)
@@ -225,23 +347,30 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
                         box = tracker.locate(frame, item["box"]) if tracker else item["box"]
                         if box: boxes.append(box)
             output = frame
-            for box in boxes:
-                output = (subtitle_inpainter.apply(output, box) if subtitle_inpainter
-                          else inpainter.apply(output, box, protected))
+            for box in boxes if mode != "sub" else ():
+                output = inpainter.apply(output, box, protected)
             proc.stdin.write(output.tobytes())
+            completed = index + 1
+            detected_count += bool(boxes)
+            skipped_count += not bool(boxes)
             now = time.monotonic()
             if now-last_time > .3:
-                progress(index, min(99, int(index / float(rate) / duration * 100)) if duration else 0)
+                report()
                 last_time = now
+        if completed:
+            total_frames = completed
+        report(stage="finalizing")
         proc.stdin.close()
         if proc.wait() != 0: raise RuntimeError("FFmpeg không thể xuất video.")
         if stop and stop.is_set(): raise InterruptedError("Đã hủy xử lý.")
         # Do not overwrite a file created during processing.
         if destination.exists(): raise FileExistsError(str(destination))
         os.rename(tmp, destination)
-        progress(0,100)
+        report(final=True, stage="complete")
     finally:
         if proc and proc.poll() is None:
             proc.terminate()
             proc.wait()
         Path(tmp).unlink(missing_ok=True)
+        for worker in cuda_workers:
+            worker.close()

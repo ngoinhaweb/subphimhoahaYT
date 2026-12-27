@@ -346,6 +346,7 @@ class ResourcePackManagerTests(unittest.TestCase):
                 "model-hymt2-cpu", "model-hymt2-gpu", "model-omnivoice",
                 "model-vieneu",
                 "model-demucs-cpu", "model-demucs-gpu", "model-subtitle-ocr",
+                "model-lama-inpainting", "engine-lama-cuda",
                 "browser-douyin-chromium",
             ])
             self.assertTrue(all("packIds" not in row for row in rows))

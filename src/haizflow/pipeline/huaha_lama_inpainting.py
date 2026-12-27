@@ -5,12 +5,12 @@ class VerifiedSubtitleTracker:
         return subtitle_box(frame, box)
 
 
-def subtitle_box(frame, reference=None):
+def subtitle_box(frame, reference=None, session=None):
     from haizflow.pipeline.huaha_detector import detect_region
     from haizflow.pipeline.lama_removal import region_box
 
     height, width = frame.shape[:2]
-    found = detect_region(frame)
+    found = detect_region(frame, session) if session is not None else detect_region(frame)
     if not found:
         return None
     raw = region_box(found, width, height)

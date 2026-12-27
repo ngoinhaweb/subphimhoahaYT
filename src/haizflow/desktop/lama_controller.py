@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFileDialog
 
 class _Worker(QObject):
     progress = Signal(int, int)
+    statistics = Signal(object)
     finished = Signal(str, bool)
 
     def __init__(self, args, stop, pause, protect=False):
@@ -29,7 +30,7 @@ class _Worker(QObject):
             from haizflow.pipeline.lama_removal import remove_video
             ResourcePackManager().verify_installed("model-lama-inpainting")
             remove_video(*self.args, models_dir() / "lama/lama_fp32.onnx",
-                         self.progress.emit, self.stop, self.pause, self.protect)
+                         self.progress.emit, self.stop, self.pause, self.protect, self.statistics.emit)
             self.finished.emit("Đã xuất video.", True)
         except InterruptedError:
             self.finished.emit("Đã hủy xử lý.", False)
@@ -84,7 +85,7 @@ class _WorkspaceWorker(QObject):
             frame = read_frame(source, seconds)
             detected, detection_error = [], ""
             tracked_boxes = None
-            if not blur_only and mode == "sub" and regions and any(item.get("track") for item in regions):
+            if not processed and not blur_only and mode == "sub" and regions and any(item.get("track") for item in regions):
                 from haizflow.pipeline.huaha_lama_tracking import tracked_subtitle_boxes
                 height, width = frame.shape[:2]
                 tracked_boxes, tracked_frame = tracked_subtitle_boxes(source, seconds, regions, width, height)
@@ -142,17 +143,38 @@ class _WorkspaceWorker(QObject):
                         x,y,r,b = box
                         frame = blur_frame(frame, (100*x/width,100*y/height,100*(r-x)/width,100*(b-y)/height))
                 else:
-                    inpainter = LamaInpainter(models_dir() / "lama/lama_fp32.onnx")
                     use_subtitle_inpainting = mode == "sub" and (not regions or tracked_boxes is not None)
-                    subtitle_inpainter = SubtitleInpainter(inpainter.session) if use_subtitle_inpainting else None
-                    if subtitle_inpainter:
-                        mask = subtitle_mask((width, height), boxes)
-                        overlay = Image.new("RGBA", (width, height), (255, 55, 55, 0))
-                        overlay.putalpha(mask.point(lambda value: round(value * .45)))
-                        overlay.save(target + ".mask.png", "PNG")
-                    for box in boxes:
-                        frame = (subtitle_inpainter.apply(frame, box) if subtitle_inpainter
-                                 else inpainter.apply(frame, box, protected))
+                    if mode == "sub":
+                        from haizflow.pipeline.lama_cuda import LamaCuda
+                        from haizflow.core.model_integrity import verify_subtitle_ocr_models
+                        directory = verify_subtitle_ocr_models(models_dir() / "subtitle-ocr")
+                        with LamaCuda(models_dir() / "lama/lama_fp32.onnx", directory / "subtitle-det.onnx") as cuda:
+                            subtitle_inpainter = SubtitleInpainter(cuda.lama)
+                            if regions:
+                                boxes = []
+                                for item in normalize_regions(regions, width, height, 1e12):
+                                    if item["start"] <= seconds < item["end"]:
+                                        box = subtitle_box(frame, item["box"], cuda.detector)
+                                        if box and not item["track"]:
+                                            a, c, d, e = item["box"]
+                                            box = (max(a, box[0]), max(c, box[1]), min(d, box[2]), min(e, box[3]))
+                                            if box[0] >= box[2] or box[1] >= box[3]:
+                                                box = None
+                                        if box:
+                                            boxes.append(box)
+                            else:
+                                found = subtitle_box(frame, session=cuda.detector)
+                                boxes = [found] if found else []
+                            mask = subtitle_mask((width, height), boxes)
+                            overlay = Image.new("RGBA", (width, height), (255, 55, 55, 0))
+                            overlay.putalpha(mask.point(lambda value: round(value * .45)))
+                            overlay.save(target + ".mask.png", "PNG")
+                            for box in boxes:
+                                frame = subtitle_inpainter.apply(frame, box)
+                    else:
+                        inpainter = LamaInpainter(models_dir() / "lama/lama_fp32.onnx")
+                        for box in boxes:
+                            frame = inpainter.apply(frame, box, protected)
             from PIL import Image
             Image.fromarray(frame).save(target, "PNG")
             self.result.emit({"kind": "preview", "path": target, "processed": processed, "detected": detected,
@@ -187,7 +209,7 @@ class LamaController(QObject):
     def busy(self): return self._busy
     @Property(bool, notify=changed)
     def paused(self): return self._paused
-    @Property(int, notify=changed)
+    @Property(float, notify=changed)
     def percent(self): return self._percent
     @Property(str, notify=changed)
     def message(self): return self._message
@@ -390,6 +412,12 @@ class LamaController(QObject):
             self._message = "Hãy cài LaMa trong Cài đặt → Gói tài nguyên."
             self.changed.emit()
             return False
+        if mode == "sub":
+            from haizflow.services.resource_packs import ResourcePackManager
+            if ResourcePackManager().status("engine-lama-cuda") != "installed":
+                self._message = "Hãy cài LaMa CUDA trong Cài đặt → Gói tài nguyên."
+                self.changed.emit()
+                return False
         self._stop.clear(); self._pause.clear()
         self._busy, self._paused, self._percent, self._message = True, False, 0, "Đang xử lý"
         self._render_paths = (source, destination)
@@ -399,6 +427,7 @@ class LamaController(QObject):
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._progress)
+        self._worker.statistics.connect(self._statistics)
         self._worker.finished.connect(self._finish)
         self._worker.finished.connect(self._thread.quit)
         self._thread.finished.connect(self._worker.deleteLater)
@@ -410,6 +439,26 @@ class LamaController(QObject):
     @Slot(int, int)
     def _progress(self, frame, percent):
         self._percent, self._message = percent, f"Đang xử lý · {frame} khung hình · {percent}%"
+        self.changed.emit()
+
+    @Slot(object)
+    def _statistics(self, data):
+        def duration(seconds):
+            if seconds is None:
+                return "chưa ước tính"
+            seconds = max(0, round(seconds))
+            hours, remainder = divmod(seconds, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+        self._percent = data["percent"]
+        stage = {"initializing": "Đang khởi tạo " + data.get("backend", ""),
+                 "processing": "Đang xử lý " + data.get("backend", ""), "finalizing": "Đang hoàn tất video",
+                 "complete": "Hoàn tất"}.get(data["stage"], "Đang xử lý")
+        self._message = (f'{stage} · {data["frame"]:,}/{data["total"]:,} khung hình · '
+                         f'{data["percent"]:.2f}% · {data["fps"]:.1f} fps · '
+                         f'Còn {duration(data["remaining"])} · '
+                         f'Có sub {data["detected"]:,} · Bỏ qua {data["skipped"]:,}')
         self.changed.emit()
 
     @Slot(str, bool)

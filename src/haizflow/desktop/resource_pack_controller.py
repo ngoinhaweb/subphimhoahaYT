@@ -273,13 +273,13 @@ class ResourcePackController(QObject):
             return True, ""  # A pending probe must not be presented as an absent GPU.
         capabilities = getattr(self._host, "_hardware_capabilities", None)
         if capabilities is None:
-            if pack_id in {"engine-cpu-py313", "engine-cuda128-py313", "model-whisper-small", "model-whisper-turbo", "model-hymt2-cpu", "model-hymt2-gpu", "model-demucs-cpu", "model-demucs-gpu"}:
+            if pack_id in {"engine-cpu-py313", "engine-cuda128-py313", "engine-lama-cuda", "model-whisper-small", "model-whisper-turbo", "model-hymt2-cpu", "model-hymt2-gpu", "model-demucs-cpu", "model-demucs-gpu"}:
                 return False, "Chưa đọc được cấu hình máy. Hãy kiểm tra lại trước khi cài gói xử lý."
             return True, ""
         if pack_id == "model-hymt2-gpu" and capabilities.gpu_supported \
                 and not capabilities.heavy_gpu_models_supported:
             return False, "HY-MT2 GPU đầy đủ cần ít nhất 5 GiB VRAM. Card 4 GB hãy chọn HY-MT2 CPU Q4."
-        if pack_id in {"engine-cuda128-py313", "model-whisper-turbo", "model-hymt2-gpu", "model-demucs-gpu"}:
+        if pack_id in {"engine-cuda128-py313", "engine-lama-cuda", "model-whisper-turbo", "model-hymt2-gpu", "model-demucs-gpu"}:
             return validate_processing_device("gpu", capabilities, language=getattr(self._host, "_settings_language", "vi"))
         if pack_id in {"engine-cpu-py313", "model-whisper-small", "model-hymt2-cpu", "model-demucs-cpu"}:
             return validate_processing_device("cpu", capabilities, language=getattr(self._host, "_settings_language", "vi"))
@@ -329,7 +329,7 @@ class ResourcePackController(QObject):
         ordered_ids = [
             "model-whisper-small", "model-whisper-turbo",
             "model-hymt2-cpu", "model-hymt2-gpu", "model-omnivoice", "model-vieneu",
-            "model-demucs-cpu", "model-demucs-gpu", "model-subtitle-ocr", "model-lama-inpainting",
+            "model-demucs-cpu", "model-demucs-gpu", "model-subtitle-ocr", "model-lama-inpainting", "engine-lama-cuda",
             "browser-douyin-chromium",
         ]
         source_rows = {str(row.get("packId")): row for row in self.model._rows}
@@ -343,7 +343,8 @@ class ResourcePackController(QObject):
             "model-demucs-cpu": "Tách giọng nói khỏi nhạc trên CPU.",
             "model-demucs-gpu": "Tách giọng nói khỏi nhạc trên GPU NVIDIA.",
             "model-subtitle-ocr": "Nhận diện vị trí phụ đề gốc trong video.",
-            "model-lama-inpainting": "Tái tạo nền để xóa phụ đề, watermark và logo trên CPU.",
+            "model-lama-inpainting": "Model tái tạo nền để xóa phụ đề, watermark và logo.",
+            "engine-lama-cuda": "Bộ xử lý GPU NVIDIA cho Bằng LaMa trong Xóa sub Hoa Hạ.",
             "browser-douyin-chromium": "Tạo phiên Douyin riêng. Tải Chromium từ nguồn chính thức, không dùng trình duyệt cá nhân.",
         }
         result: list[dict] = []
@@ -360,7 +361,7 @@ class ResourcePackController(QObject):
                 group, title = "translation", "Dịch"
             elif pack_id.startswith("model-demucs"):
                 group, title = "separation", "Tách giọng"
-            elif pack_id in {"model-subtitle-ocr", "model-lama-inpainting"}:
+            elif pack_id in {"model-subtitle-ocr", "model-lama-inpainting", "engine-lama-cuda"}:
                 group, title = "image", "Hình ảnh"
             elif pack_id == "browser-douyin-chromium":
                 group, title = "downloads", "Tải xuống"

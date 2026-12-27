@@ -60,7 +60,7 @@ def _components(binary):
     return [bounds[i] for i in range(len(parents)) if find(i) == i]
 
 
-def detect_region(frame):
+def detect_region(frame, session=None):
     import numpy as np
     from PIL import Image, ImageFilter
 
@@ -74,7 +74,7 @@ def detect_region(frame):
     # RapidOCR's detector expects BGR, normalized with mean and std of 0.5.
     pixels = np.asarray(image, dtype=np.float32)[:, :, ::-1] / 127.5 - 1
     tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
-    session = detector()
+    session = session or detector()
     probability = session.run(None, {session.get_inputs()[0].name: tensor})[0][0, 0]
     mh, mw = probability.shape
     # Join characters on a line before selecting plausible subtitle boxes.
