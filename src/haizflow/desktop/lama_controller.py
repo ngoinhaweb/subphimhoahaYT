@@ -75,11 +75,14 @@ class _WorkspaceWorker(QObject):
             source, seconds, mode, regions, protect, processed, target = self.args
             frame = read_frame(source, seconds)
             detected, detection_error = [], ""
-            if mode == "sub" and not processed:
+            if mode == "sub" and not processed and not regions:
                 try:
                     from haizflow.pipeline.huaha_detector import detect_region
                     box = detect_region(frame)
-                    if box: detected.append(list(box))
+                    if box:
+                        from haizflow.pipeline.huaha_detector import expand_subtitle_box
+                        h, w = frame.shape[:2]
+                        detected.append(list(expand_subtitle_box(box, w, h)))
                 except Exception as exc:
                     detection_error = "Không nhận diện được phụ đề. Kiểm tra gói tài nguyên. " + str(exc)
             if processed:
@@ -91,9 +94,12 @@ class _WorkspaceWorker(QObject):
                 from haizflow.pipeline.huaha_detector import detect_region
                 ResourcePackManager().verify_installed("model-lama-inpainting")
                 height, width = frame.shape[:2]
-                found = detect_region(frame) if mode == "sub" or protect else None
+                found = detect_region(frame) if (mode == "sub" and not regions) or protect else None
+                if found and mode == "sub":
+                    from haizflow.pipeline.huaha_detector import expand_subtitle_box
+                    found = expand_subtitle_box(found, width, height)
                 protected = region_box(found, width, height) if found and protect and mode in ("watermark", "logo") else None
-                boxes = ([region_box(found, width, height)] if found else []) if mode == "sub" else [
+                boxes = ([region_box(found, width, height)] if found else []) if mode == "sub" and not regions else [
                     item["box"] for item in normalize_regions(regions, width, height, 1e12)
                     if item["start"] <= seconds < item["end"]]
                 inpainter = LamaInpainter(models_dir() / "lama/lama_fp32.onnx")
@@ -117,6 +123,7 @@ class LamaController(QObject):
         self._suggestions = []
         self._suggesting = False
         self._duration = 0.0
+        self._width = self._height = 1
         self._preview_url = ""
         self._original_url = ""
         self._activity = ""
@@ -137,6 +144,10 @@ class LamaController(QObject):
     def suggestions(self): return self._suggestions
     @Property(bool, notify=changed)
     def suggesting(self): return self._suggesting
+    @Property(int, notify=changed)
+    def frameWidth(self): return self._width
+    @Property(int, notify=changed)
+    def frameHeight(self): return self._height
     @Property(float, notify=changed)
     def duration(self): return self._duration
     @Property(str, notify=changed)
@@ -163,6 +174,8 @@ class LamaController(QObject):
             data = probe_media(source)
             if not any(s["codec_type"] == "video" for s in data["streams"]):
                 raise ValueError("Tệp không có video.")
+            stream = next(s for s in data["streams"] if s["codec_type"] == "video")
+            self._width, self._height = int(stream["width"]), int(stream["height"])
             self._duration = float(data["format"].get("duration") or 0)
             if self._duration <= 0: raise ValueError("Không xác định được thời lượng.")
             self._preview_url = ""

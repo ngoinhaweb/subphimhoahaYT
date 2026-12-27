@@ -168,7 +168,7 @@ class LamaInpainter:
 def remove_video(source, destination, mode, region, model_path, progress=lambda *args: None,
                  stop=None, pause=None, protect_subtitles=False):
     from haizflow.pipeline.huaha_masks import _frames
-    from haizflow.pipeline.huaha_detector import detect_region
+    from haizflow.pipeline.huaha_detector import detect_region, expand_subtitle_box
     from haizflow.pipeline.cleanframe_regions import LocalTracker, normalize_regions
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination or destination.exists():
@@ -182,7 +182,7 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
     rate = Fraction(stream.get("avg_frame_rate") or "0/1")
     if rate <= 0: raise ValueError("Không xác định được tốc độ khung hình.")
     duration = float(data["format"].get("duration") or 0)
-    if mode != "sub":
+    if mode != "sub" or region:
         items = [region] if region and isinstance(region[0], (int, float)) else region
         if not items: raise ValueError("Hãy chọn ít nhất một vùng cần xóa.")
         regions = normalize_regions(items, width, height, duration)
@@ -208,9 +208,9 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
                 if stop and stop.is_set(): raise InterruptedError("Đã hủy xử lý.")
                 time.sleep(.1)
             boxes, protected = [], None
-            if mode == "sub":
+            if mode == "sub" and not regions:
                 found = detect_region(frame)
-                if found: boxes.append(region_box(found, width, height))
+                if found: boxes.append(region_box(expand_subtitle_box(found, width, height), width, height))
             else:
                 if mode in ("watermark", "logo") and protect_subtitles:
                     found = detect_region(frame)

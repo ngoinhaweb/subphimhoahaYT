@@ -16,7 +16,7 @@ def test_subtitle_preview_returns_detected_region(tmp_path, monkeypatch):
     worker.finished.connect(lambda message, ok: finished.append(ok))
     worker.run()
     assert output.exists()
-    assert results[0]["detected"] == [[20, 80, 50, 10]]
+    assert results[0]["detected"] == [[15, 70, 60, 30]]
     assert finished == [True]
 
 

@@ -54,26 +54,32 @@ Item {
     property var savedRegions: [[], [], []]
     property var savedSeconds: [0, 0, 0]
 
+    property var workspaces: [{}, {}, {}, {}]
+    property bool subtitleTracking: true
     function setTab(i) {
         if (lama.busy || tab === i) return
         if (playback) seconds = original.position / 1000
+        let states = workspaces.slice()
+        states[tab] = {source:sourcePath, output:outputPath, regions:regions.slice(),
+                       seconds:seconds, selected:selected, protect:protect, tracking:subtitleTracking,
+                       audio:audioPaths.slice()}
+        workspaces = states
         stopVideos()
-        let saved = savedRegions.slice(), times = savedSeconds.slice()
-        if (tab < 3) { saved[tab] = regions.slice(); times[tab] = seconds }
-        savedRegions = saved; savedSeconds = times
-        tab = i; regions = i < 3 ? savedRegions[i].slice() : []
-        seconds = i < 3 ? savedSeconds[i] : 0
-        selected = regions.length ? 0 : -1; processed = false
+        let state = states[i]
+        tab = i
+        sourcePath = state.source || ""; outputPath = state.output || ""
+        regions = (state.regions || []).slice(); seconds = state.seconds || 0
+        selected = state.selected === undefined ? -1 : state.selected
+        protect = state.protect === undefined ? true : state.protect
+        subtitleTracking = state.tracking === undefined ? true : state.tracking
+        audioPaths = state.audio || []
+        processed = false; pendingStage = ""
         lama.clearSuggestions()
-        pendingStage = i > 0 && i < 3 && !!sourcePath ? "preview" : ""
-        if (i < 3 && sourcePath) {
-            outputPath = lama.defaultOutput(sourcePath)
-            refresh(false)
-        }
+        if (i < 3 && sourcePath && lama.loadSource(sourcePath)) refresh(false)
     }
     function addRegion(box) {
         let next = regions.slice()
-        next.push({box: box, start: 0, end: lama.duration, track: false})
+        next.push({box: box, start: 0, end: lama.duration, track: tab === 0 ? subtitleTracking : false})
         regions = next; selected = next.length - 1
     }
     function updateRegion(patch) {
@@ -97,15 +103,20 @@ Item {
         if (lama.busy || !path || !lama.loadSource(path)) return
         stopVideos()
         sourcePath = path; seconds = 0; outputPath = lama.defaultOutput(path)
-        regions = []; selected = -1; processed = false; lama.clearSuggestions()
-        savedRegions = [[], [], []]; savedSeconds = [0, 0, 0]
-        pendingStage = tab > 0 && tab < 3 ? "preview" : ""
+        regions = []; selected = -1; processed = false; pendingStage = ""
+        lama.clearSuggestions()
         refresh(false)
     }
     function searchRegions() {
-        if (!sourcePath || lama.busy || tab < 1 || tab > 2) return
-        pendingStage = "search"
-        lama.suggest(sourcePath, tab === 2 ? "watermark" : "logo")
+        if (!sourcePath || lama.busy || tab > 2) return
+        if (tab === 0) {
+            regions = []; selected = -1
+            pendingStage = "sub"
+            refresh(false)
+        } else {
+            pendingStage = "search"
+            lama.suggest(sourcePath, tab === 2 ? "watermark" : "logo")
+        }
     }
     Connections {
         target: root.lama
@@ -120,6 +131,13 @@ Item {
             if (root.lama.busy) return
             const stage = root.pendingStage
             root.pendingStage = ""
+            if (stage === "sub" && root.tab === 0) {
+                if (root.lama.detectedBoxes.length) {
+                    root.regions = []
+                    root.addRegion(root.lama.detectedBoxes[0])
+                }
+                return
+            }
             if (root.tab < 1 || root.tab > 2) return
             if (stage === "preview") {
                 if (root.lama.message === "Đã cập nhật xem trước.") root.searchRegions()
@@ -148,6 +166,7 @@ Item {
         if (tab === 3) { audioPaths = paths; lama.extractAudio(paths) }
         else acceptVideo(paths[0])
     }
+    DropArea { anchors.fill: parent; onDropped: function(drop) { root.acceptDrop(drop) } }
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: UiMetrics.pageMargin
@@ -222,7 +241,7 @@ Item {
                     anchors.centerIn: parent
                     width: frameImage.paintedWidth
                     height: frameImage.paintedHeight
-                    visible: root.tab === 0 && !root.processed && frameImage.status === Image.Ready
+                    visible: root.tab === 0 && !root.processed && root.regions.length === 0 && frameImage.status === Image.Ready
                     Repeater {
                         model: lama.detectedBoxes
                         Rectangle {
@@ -245,7 +264,7 @@ Item {
                     y: (stage.height - frameImage.paintedHeight) / 2
                     width: frameImage.paintedWidth
                     height: frameImage.paintedHeight
-                    visible: root.tab > 0 && !root.processed && frameImage.status === Image.Ready
+                    visible: !root.processed && frameImage.status === Image.Ready
                     MouseArea {
                         id: drawArea
                         anchors.fill: parent
@@ -289,6 +308,7 @@ Item {
                     Repeater {
                         model: root.regions
                         Rectangle {
+                            id: regionRect
                             required property int index
                             required property var modelData
                             property var draft: null
@@ -301,12 +321,25 @@ Item {
                             color: root.tab === 1 ? "#2554daba" : "#25ed728b"
                             Label {
                                 y: parent.y > 24 ? -23 : 0
-                                text: (root.tab === 1 ? "Logo " : "Watermark ") + (index+1)
+                                text: root.tab === 0 ? "Phụ đề" : (root.tab === 1 ? "Logo " : "Watermark ") + (index+1)
                                 color: "white"; padding: 3
                                 background: Rectangle { radius: 3; color: "#bf111111" }
                             }
                             border.color: index === root.selected ? "#ffbd72" : (root.tab === 1 ? "#81d4c1" : "#ef7895")
-                            border.width: 2
+                            border.width: root.tab === 0 ? 0 : 2
+                            Canvas {
+                                anchors.fill: parent
+                                visible: root.tab === 0
+                                onWidthChanged: requestPaint()
+                                onHeightChanged: requestPaint()
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.clearRect(0,0,width,height)
+                                    ctx.strokeStyle = "#63adff"; ctx.lineWidth = 2
+                                    ctx.setLineDash([5,4])
+                                    ctx.strokeRect(1,1,width-2,height-2)
+                                }
+                            }
                             MouseArea {
                                 anchors.fill: parent
                                 enabled: !lama.busy
@@ -327,29 +360,49 @@ Item {
                                 onReleased: { const b=parent.draft; if(b) root.updateRegion({box:b}); parent.draft=null }
                                 onCanceled: parent.draft=null
                             }
-                            Rectangle {
-                                width: 12; height: 12
-                                anchors.right: parent.right; anchors.bottom: parent.bottom
-                                color: "#ffbd72"
-                                visible: index === root.selected
-                                MouseArea {
-                                    anchors.fill: parent
-                                    enabled: !lama.busy
-                                    property var initial
-                                    property point origin
-                                    onPressed: function(mouse) {
-                                        initial = modelData.box.slice()
-                                        origin = mapToItem(canvas, mouse.x, mouse.y)
+                            Repeater {
+                                model: root.tab === 0 ? [[0,0],[.5,0],[1,0],[0,.5],[1,.5],[0,1],[.5,1],[1,1]] : [[1,1]]
+                                Rectangle {
+                                    required property var modelData
+                                    readonly property real hx: modelData[0]
+                                    readonly property real hy: modelData[1]
+                                    width: 14; height: 14
+                                    x: regionRect.width * hx - width/2
+                                    y: regionRect.height * hy - height/2
+                                    radius: 3; color: "#ffbd72"
+                                    visible: regionRect.index === root.selected
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: hx === .5 ? "↕" : hy === .5 ? "↔" : (hx === hy ? "⤡" : "⤢")
+                                        color: "#202020"; font.pixelSize: 12
                                     }
-                                    onPositionChanged: function(mouse) {
-                                        if (!pressed || !initial) return
-                                        const p = mapToItem(canvas, mouse.x, mouse.y)
-                                        const w = Math.max(1, Math.min(100-initial[0], initial[2]+100*(p.x-origin.x)/canvas.width))
-                                        const h = Math.max(1, Math.min(100-initial[1], initial[3]+100*(p.y-origin.y)/canvas.height))
-                                        parent.parent.draft = [initial[0],initial[1],w,h]
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        enabled: !lama.busy
+                                        property var initial
+                                        property point origin
+                                        onPressed: function(m) {
+                                            initial = regionRect.modelData.box.slice()
+                                            origin = mapToItem(canvas,m.x,m.y)
+                                        }
+                                        onPositionChanged: function(m) {
+                                            if (!pressed || !initial) return
+                                            const p = mapToItem(canvas,m.x,m.y)
+                                            const dx = 100*(p.x-origin.x)/canvas.width
+                                            const dy = 100*(p.y-origin.y)/canvas.height
+                                            let l=initial[0], t=initial[1], r=l+initial[2], b=t+initial[3]
+                                            if (hx === 0) l=Math.max(0,Math.min(r-1,l+dx))
+                                            if (hx === 1) r=Math.min(100,Math.max(l+1,r+dx))
+                                            if (hy === 0) t=Math.max(0,Math.min(b-1,t+dy))
+                                            if (hy === 1) b=Math.min(100,Math.max(t+1,b+dy))
+                                            regionRect.draft=[l,t,r-l,b-t]
+                                        }
+                                        onReleased: {
+                                            if (regionRect.draft) root.updateRegion({box:regionRect.draft})
+                                            regionRect.draft=null
+                                        }
+                                        onCanceled: regionRect.draft=null
                                     }
-                                    onReleased: { const b=parent.parent.draft; if(b) root.updateRegion({box:b}); parent.parent.draft=null }
-                                    onCanceled: parent.parent.draft=null
                                 }
                             }
                         }
@@ -386,7 +439,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(110, Math.max(28, root.regions.length * 19 + 8))
-                visible: root.tab > 0 && root.regions.length > 0
+                visible: root.regions.length > 0
                 color: Theme.surfaceMuted
                 clip: true
                 Repeater {
@@ -461,9 +514,9 @@ Item {
                 color: Theme.textMuted; wrapMode: Text.WordWrap
             }
             RowLayout {
-                visible: root.tab > 0
+                visible: root.tab < 3
                 StudioButton {
-                    text: qsTr("Tìm vùng")
+                    text: root.tab === 0 ? qsTr("Tìm vùng sub") : qsTr("Tìm vùng")
                     enabled: !!root.sourcePath && !lama.busy
                     onClicked: root.searchRegions()
                 }
@@ -478,13 +531,13 @@ Item {
                 onActivated: index => root.addRegion(lama.suggestions[index])
             }
             Text {
-                visible: root.tab > 0
+                visible: root.tab < 3
                 text: qsTr("Danh sách vùng") + " · " + root.regions.length
                 color: Theme.text
                 font.weight: Font.DemiBold
             }
             Repeater {
-                model: root.tab > 0 ? root.regions : []
+                model: root.regions
                 StudioButton {
                     required property int index
                     required property var modelData
@@ -497,7 +550,7 @@ Item {
                 }
             }
             RowLayout {
-                visible: root.tab > 0 && root.selected >= 0
+                visible: root.selected >= 0
                 Repeater {
                     model: ["X", "Y", qsTr("Rộng"), qsTr("Cao")]
                     ColumnLayout {
@@ -520,7 +573,7 @@ Item {
                 }
             }
             RowLayout {
-                visible: root.tab > 0 && root.selected >= 0
+                visible: root.selected >= 0
                 Text { text: qsTr("Từ (s)"); color: Theme.textMuted }
                 StudioField {
                     Layout.fillWidth: true
@@ -535,10 +588,17 @@ Item {
                 }
             }
             StudioCheckBox {
-                visible: root.tab > 0 && root.selected >= 0
-                text: qsTr("Theo dõi vùng di chuyển")
-                checked: root.selected >= 0 && root.regions[root.selected].track
-                onToggled: root.updateRegion({track:checked})
+                visible: root.tab === 0 || (root.tab > 0 && root.tab < 3 && root.selected >= 0)
+                text: root.tab === 0 ? qsTr("Theo dõi vùng sub di chuyển") : qsTr("Theo dõi vùng di chuyển")
+                checked: root.tab === 0 ? root.subtitleTracking : (root.selected >= 0 && root.regions[root.selected].track)
+                enabled: !lama.busy && !!root.sourcePath
+                onToggled: {
+                    if (root.tab === 0) {
+                        root.subtitleTracking = checked
+                        if (root.selected >= 0) root.updateRegion({track:checked})
+                        else if (!checked) root.searchRegions()
+                    } else root.updateRegion({track:checked})
+                }
             }
             StudioCheckBox {
                 visible: root.tab > 0
