@@ -73,7 +73,8 @@ def test_masks_never_extend_into_frames_without_matching_subtitle(tmp_path, monk
     assert [(m["start_frame"], m["end_frame"]) for m in masks] == [(0, 1), (2, 4)]
 
 
-def test_workflow_orders_voice_before_bed_and_exports(tmp_path, monkeypatch):
+@pytest.mark.parametrize("variant", ["autovn", "pro"])
+def test_workflow_orders_audio_and_exports(tmp_path, monkeypatch, variant):
     from haizflow.services import huaha_automation as workflow, video_store, subtitle_import, editor_documents
     from haizflow.pipeline import manual_tools, huaha_masks, process_registry
 
@@ -88,7 +89,7 @@ def test_workflow_orders_voice_before_bed_and_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(video_store, "update_video", lambda _, **kw: video.__dict__.update(kw))
     monkeypatch.setattr(video_store, "log_to_video", lambda *a, **kw: None)
     monkeypatch.setattr(workflow, "project_settings", lambda _: {
-        "video": str(tmp_path / "film.mp4"), "subtitle": str(tmp_path / "sub.srt"), "output_directory": str(tmp_path)})
+        "variant": variant, "video": str(tmp_path / "film.mp4"), "subtitle": str(tmp_path / "sub.srt"), "output_directory": str(tmp_path)})
     monkeypatch.setattr(manual_tools, "_video_input", lambda _: "film.mp4")
     monkeypatch.setattr(subtitle_import, "has_import", lambda _: True)
     monkeypatch.setattr(subtitle_import, "load_segments", lambda _: [{"text": "你好"}])
@@ -102,6 +103,9 @@ def test_workflow_orders_voice_before_bed_and_exports(tmp_path, monkeypatch):
     monkeypatch.setattr(huaha_masks, "prepare_masks", lambda _: calls.append("masks"))
     monkeypatch.setattr(editor_documents, "replace_separated_source_audio_layer", lambda _: None)
     monkeypatch.setattr(workflow, "add_separated_bed", lambda _: calls.append("bed"))
+    monkeypatch.setattr(workflow, "configure_pro_audio", lambda *_: calls.append("pro-audio"))
     workflow.run("v")
-    assert calls == ["masks", "separation", "voice", "bed", "audio", "export"]
+    expected = (["masks", "separation", "pro-audio", "voice", "audio", "export"] if variant == "pro"
+                else ["masks", "separation", "voice", "bed", "audio", "export"])
+    assert calls == expected
     assert (tmp_path / "film-HoaHa.mp4").read_bytes() == b"video"

@@ -129,11 +129,13 @@ def run(video_id, on_subtitle_published=None):
         current = video_store.get_video(video_id)
         if not current or current.status in {"failed", "error", "paused", "cancelled"}:
             return
+        if tool == "separation" and settings.get("variant") == "pro":
+            configure_pro_audio(current, settings)
     from haizflow.services import editor_documents
     current = video_store.get_video(video_id)
-    editor_documents.replace_separated_source_audio_layer(current)
-    # Add the separated bed as an independent, non-looping audio layer once.
-    add_separated_bed(current)
+    if settings.get("variant") != "pro":
+        editor_documents.replace_separated_source_audio_layer(current)
+        add_separated_bed(current)
     for tool in ("audio", "export"):
         check_cancellation(video_id)
         manual_tools.run_manual_tool_sync(video_id, tool)
@@ -158,6 +160,70 @@ def run(video_id, on_subtitle_published=None):
             destination.unlink(missing_ok=True)
             raise
     video_store.log_to_video(video_id, f"Đã lưu video Hoa Hạ: {destination}")
+
+
+def discover_pro_mp3(video_path):
+    """Find an MP3 beside the source video, in stable alphabetical order."""
+    folder = Path(video_path).parent
+    candidates = sorted(
+        (path for path in folder.iterdir() if path.is_file() and path.suffix.casefold() == ".mp3"),
+        key=lambda path: (path.name.casefold(), path.name),
+    )
+    return candidates[0] if candidates else None
+
+
+def configure_pro_audio(video, settings):
+    """Configure only the Pro timeline after a successful separation."""
+    from haizflow.pipeline.manual_tools import _separated_background
+    from haizflow.services import editor_documents, manual_media_layers, video_store
+
+    if settings.get("variant") != "pro" or not is_pro(video.project_key):
+        return
+    if not _separated_background(video):
+        raise ValueError("Chưa có kết quả tách âm thanh hợp lệ.")
+
+    def remove_automatic_audio(doc):
+        doc.clips = [clip for clip in doc.clips if not (
+            (clip.clip_id == "source-audio-1" and clip.track_id == "source-audio"
+             and clip.asset_id == "source")
+            or (clip.clip_id == "huaha-bed-1" and clip.track_id == "manual-audio-huaha"
+                and clip.asset_id == "huaha-bed")
+            or (clip.clip_id == "separated-background-1" and clip.track_id == "source-audio"
+                and clip.asset_id == "separated-background")
+        )]
+        occupied = {clip.track_id for clip in doc.clips}
+        doc.tracks = [track for track in doc.tracks if not (
+            track.track_id in {"source-audio", "manual-audio-huaha"} and track.track_id not in occupied
+        )]
+        doc.huaha_pro_source_removed = True
+
+    document, _, _ = editor_documents.mutate(video, remove_automatic_audio)
+    if document.huaha_pro_audio_initialized:
+        return
+    path = discover_pro_mp3(settings["video"])
+    if path is None:
+        raise ValueError("Không tìm thấy MP3 trong thư mục video. Hãy đặt một file .mp3 vào đó rồi tiếp tục dự án.")
+    if sum(track.track_id.startswith(manual_media_layers.AUDIO_PREFIX) for track in document.tracks) >= manual_media_layers.MAX_AUDIO_LAYERS:
+        raise ValueError("Đã đạt giới hạn lớp âm thanh thêm. Hãy xóa một lớp rồi tiếp tục.")
+    asset, _ = manual_media_layers.import_media(video.video_id, path, "audio")
+
+    def add_mp3(doc):
+        if doc.huaha_pro_audio_initialized:
+            return
+        track_id = manual_media_layers.add_audio(doc, asset, 0)
+        if not track_id:
+            raise ValueError("Không thể thêm MP3 vào dòng thời gian.")
+        clip = next(clip for clip in doc.clips if clip.track_id == track_id)
+        clip.volume_percent = 30
+        clip.loop = False
+        clip.metadata["duck_with_voice"] = True
+        clip.metadata["huaha_pro_auto"] = True
+        doc.audio_ducking_enabled = True
+        doc.audio_ducking_reduction_db = -12
+        doc.huaha_pro_audio_initialized = True
+
+    editor_documents.mutate(video, add_mp3)
+    video_store.log_to_video(video.video_id, f"Đã thêm MP3 vào Âm thanh thêm: {path.name} · 30%")
 
 
 def publish_mask_layer(video_id, path):

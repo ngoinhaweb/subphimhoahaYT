@@ -212,6 +212,8 @@ class EditorDocument(BaseModel):
     styles: list[EditorTextStyle] = Field(default_factory=list)
     markers: list[EditorMarker] = Field(default_factory=list)
     default_subtitle_style_id: str = "subtitle-default"
+    huaha_pro_source_removed: bool = False
+    huaha_pro_audio_initialized: bool = False
     audio_ducking_enabled: bool = False
     audio_ducking_reduction_db: float = Field(default=-12.0, ge=-60, le=0)
     audio_ducking_attack_ms: int = Field(default=180, ge=0, le=10000)

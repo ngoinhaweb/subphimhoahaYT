@@ -94,6 +94,13 @@ def _replace_source_audio_with_separated_bed(video, document: EditorDocument) ->
     The source-audio bus remains the routing slot used by preview and export.
     User audio clips and the original video/audio files are never removed.
     """
+    from haizflow.services.huaha_automation import is_pro
+
+    # Pro owns its source/added-audio routing. Never recreate the automatic
+    # separated bed during timeline reconciliation or project reopening.
+    if is_pro(getattr(video, "project_key", None)):
+        return False
+
     from haizflow.pipeline.manual_tools import _separated_background
 
     separated = (_separated_background(video, validate=False)
@@ -490,7 +497,7 @@ def _reconcile_media_assets(
     tracks_by_id = {track.track_id: track for track in changed.tracks}
     has_huaha_bed = any(clip.clip_id == "huaha-bed-1" for clip in changed.clips)
     for track_id, kind, name, order in TRACKS:
-        if track_id == "source-audio" and has_huaha_bed:
+        if track_id == "source-audio" and (has_huaha_bed or changed.huaha_pro_source_removed):
             continue
         if track_id not in tracks_by_id:
             changed.tracks.append(
