@@ -74,6 +74,12 @@ class _WorkspaceWorker(QObject):
     @Slot()
     def run(self):
         try:
+            if self.kind == "preview" and self.args[2].startswith("sub-gaussian"):
+                from haizflow.pipeline.gaussian_preview import run_isolated_preview
+                result = run_isolated_preview(*self.args, self.stop)
+                self.result.emit(result)
+                self.finished.emit(result.get("error") or "Đã cập nhật xem trước.", not bool(result.get("error")))
+                return
             from haizflow.pipeline.cleanframe_regions import extract_mp3, read_frame, normalize_regions
             if self.kind == "audio":
                 outputs, errors = [], []
@@ -532,3 +538,12 @@ class LamaController(QObject):
     def cancel(self):
         self._stop.set()
         self._pause.clear()
+
+    def shutdown(self):
+        """Stop owned threads before the Qt parent is destroyed."""
+        self._stop.set()
+        self._pause.clear()
+        thread = self._thread
+        if thread is not None and thread.isRunning():
+            thread.quit()
+            thread.wait()

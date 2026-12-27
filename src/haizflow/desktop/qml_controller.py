@@ -969,6 +969,9 @@ class HaizFlowController(QObject):
         return HaizFlowController._runtime_device_for(self)._confirm_application_close()
 
     def shutdown(self):
+        removal = getattr(self, "_lama_removal", None)
+        if removal is not None:
+            removal.shutdown()
         assembly = getattr(self, "_main_assembly", None)
         if assembly is not None:
             assembly.close()

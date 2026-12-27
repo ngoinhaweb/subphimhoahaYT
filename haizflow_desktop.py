@@ -103,6 +103,7 @@ _INTERNAL_STREAM_MODES = {
     "--app-update-worker",
     "--ui-smoke-test",
     "--lama-gpu-worker",
+    "--gaussian-preview-worker",
 }
 if any(mode in sys.argv for mode in _INTERNAL_STREAM_MODES):
     _restore_internal_standard_streams(mcp_stdio=_mcp_arguments is not None)
@@ -111,6 +112,12 @@ if _mcp_arguments is not None:
     from haizflow.mcp.__main__ import main as run_mcp_server
 
     raise SystemExit(run_mcp_server(_mcp_arguments))
+
+if "--gaussian-preview-worker" in sys.argv:
+    from haizflow.pipeline.gaussian_preview import main as run_gaussian_preview
+
+    index = sys.argv.index("--gaussian-preview-worker")
+    raise SystemExit(run_gaussian_preview(sys.argv[index + 1:]))
 
 if "--lama-gpu-worker" in sys.argv:
     from pathlib import Path
