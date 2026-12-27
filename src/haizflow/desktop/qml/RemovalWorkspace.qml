@@ -51,7 +51,7 @@ Item {
     property string pendingStage: ""
     property string subtitleMode: "gaussian"
     readonly property bool blurSelected: subtitleMode !== "lama"
-    property int gaussianStrength: 200
+    property int gaussianStrength: 170
     property int gaussianOpacity: 20
     property color gaussianColor: "#000000"
     readonly property var gaussianColors: ["#000000", "#FFFFFF", "#808080", "#FF0000", "#00FF00", "#0000FF", "#FFFF00"]

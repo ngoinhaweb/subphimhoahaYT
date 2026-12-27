@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class GaussianSettings:
-    strength: int = 200
+    strength: int = 170
     opacity: int = 20
     color: str = "#000000"
 
