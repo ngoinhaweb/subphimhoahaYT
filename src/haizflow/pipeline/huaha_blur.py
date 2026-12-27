@@ -39,7 +39,7 @@ class SubtitleBlur:
         return blur_frame(frame, self.detector.detect(frame))
 
 
-def render_blur(source, destination, regions=None, progress=lambda *a: None, stop=None, pause=None):
+def render_blur(source, destination, regions=None, progress=lambda *a: None, stop=None, pause=None, gaussian=None):
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination or destination.exists():
         raise ValueError("Hãy chọn tệp đầu ra mới để giữ nguyên video gốc.")
@@ -67,28 +67,53 @@ def render_blur(source, destination, regions=None, progress=lambda *a: None, sto
         selected = normalize_regions(regions or [], w, h, duration)
         trackers = [LocalTracker() if r["track"] else None for r in selected]
         last = 0
-        for index, frame in enumerate(_frames(source, w, h, rate)):
+        from contextlib import nullcontext
+        from haizflow.pipeline.huaha_pro_gpu import ProDetectorPool
+        from haizflow.pipeline.huaha_pro import BandTracker
+        def check():
             if stop and stop.is_set(): raise InterruptedError()
             while pause and pause.is_set():
                 if stop and stop.is_set(): raise InterruptedError()
                 time.sleep(.1)
-            output = frame
-            if selected:
-                seconds = index / float(rate)
-                for item, tracker in zip(selected, trackers):
-                    if item["start"] <= seconds < item["end"]:
-                        box = tracker.locate(frame, item["box"]) if tracker else item["box"]
-                        if box:
-                            x,y,r,b = box
-                            output = blur_frame(output, (100*x/w,100*y/h,100*(r-x)/w,100*(b-y)/h))
+        pool_context = ProDetectorPool() if gaussian is not None and not selected else nullcontext()
+        with pool_context as pool:
+            raw_frames = _frames(source, w, h, rate)
+            tracked = BandTracker()
+            if pool:
+                frames = ((frame, tracked.update(frame, bands)) for frame, bands in pool.ordered(raw_frames, check))
             else:
-                output = blur.apply(frame)
-            proc.stdin.write(output.tobytes())
-            now = time.monotonic()
-            if now-last > .3:
-                progress(index, min(99, int(index / float(rate) / duration * 100)))
-                last = now
+                frames = ((frame, None) for frame in raw_frames)
+            for index, (frame, bands) in enumerate(frames):
+                check()
+                if gaussian is not None and not selected:
+                    from haizflow.pipeline.huaha_gaussian import apply_bands
+                    output = apply_bands(frame, bands or [], gaussian) if bands else frame
+                else:
+                    output = frame
+                    if selected:
+                        for item, tracker in zip(selected, trackers):
+                            seconds = index / float(rate)
+                            if item["start"] <= seconds < item["end"]:
+                                box = tracker.locate(frame, item["box"]) if tracker else item["box"]
+                                if box:
+                                    x,y,r,b = box
+                                    region = (100*x/w,100*y/h,100*(r-x)/w,100*(b-y)/h)
+                                    if gaussian is not None:
+                                        from haizflow.pipeline.huaha_pro import expand_bounds
+                                        from haizflow.pipeline.huaha_gaussian import apply_bands
+                                        a,c,d,e = expand_bounds(box,w,h)
+                                        output = apply_bands(output, [(100*a/w,100*c/h,100*(d-a)/w,100*(e-c)/h)], gaussian)
+                                    else:
+                                        output = blur_frame(output, region)
+                    else:
+                        output = blur.apply(frame)
+                proc.stdin.write(output.tobytes())
+                now = time.monotonic()
+                if now-last > .3:
+                    progress(index, min(99, int(index / float(rate) / duration * 100)))
+                    last = now
         proc.stdin.close()
+
         if proc.wait(): raise RuntimeError("FFmpeg không thể xuất video.")
         if stop and stop.is_set(): raise InterruptedError()
         if destination.exists(): raise FileExistsError(str(destination))

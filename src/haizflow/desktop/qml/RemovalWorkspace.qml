@@ -1,4 +1,5 @@
 import QtMultimedia
+import QtQuick.Dialogs as Dialogs
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -48,9 +49,20 @@ Item {
     property real seconds: 0
     property var audioPaths: []
     property string pendingStage: ""
-    property bool blurSelected: true
+    property string subtitleMode: "gaussian"
+    readonly property bool blurSelected: subtitleMode !== "lama"
+    property int gaussianStrength: 200
+    property int gaussianOpacity: 20
+    property color gaussianColor: "#000000"
+    readonly property var gaussianColors: ["#000000", "#FFFFFF", "#808080", "#FF0000", "#00FF00", "#0000FF", "#FFFF00"]
+    Dialogs.ColorDialog {
+        id: gaussianPicker
+        title: qsTr("Chọn màu nền")
+        selectedColor: root.gaussianColor
+        onAccepted: { root.gaussianColor = selectedColor; root.stopVideos(); root.refresh(true) }
+    }
     property bool showLamaMask: false
-    readonly property var modes: [blurSelected ? "sub-blur" : "sub", "logo", "watermark"]
+    readonly property var modes: [subtitleMode === "gaussian" ? "sub-gaussian:" + gaussianStrength + ":" + gaussianOpacity + ":" + String(gaussianColor) : subtitleMode === "blur" ? "sub-blur" : "sub", "logo", "watermark"]
     readonly property var currentBox: selected >= 0 && selected < regions.length ? regions[selected].box : [0,0,0,0]
     signal packagesRequested()
     property var savedRegions: [[], [], []]
@@ -542,22 +554,65 @@ Item {
             RowLayout {
                 visible: root.tab === 0
                 StudioButton {
-                    text: qsTr("Làm mờ")
-                    variant: root.blurSelected ? "primary" : "secondary"
+                    text: qsTr("Bằng Gaussian Blur")
+                    variant: root.subtitleMode === "gaussian" ? "primary" : "secondary"
                     enabled: !lama.busy
-                    onClicked: { root.blurSelected = true; root.stopVideos(); root.refresh(false) }
+                    onClicked: { root.subtitleMode = "gaussian"; root.stopVideos(); root.refresh(false) }
+                }
+                StudioButton {
+                    text: qsTr("Làm mờ")
+                    variant: root.subtitleMode === "blur" ? "primary" : "secondary"
+                    enabled: !lama.busy
+                    onClicked: { root.subtitleMode = "blur"; root.stopVideos(); root.refresh(false) }
                 }
                 StudioButton {
                     text: qsTr("Bằng LaMa")
                     variant: !root.blurSelected ? "primary" : "secondary"
                     enabled: !lama.busy
-                    onClicked: { root.blurSelected = false; root.stopVideos(); root.refresh(false) }
+                    onClicked: { root.subtitleMode = "lama"; root.stopVideos(); root.refresh(false) }
                 }
             }
             Text {
                 Layout.fillWidth: true
-                text: root.tab === 0 ? (root.blurSelected ? qsTr("Tự nhận diện và làm mờ phụ đề theo khung hình.") : qsTr("Tự nhận diện phụ đề trong hình và tái tạo nền bằng LaMa.")) : qsTr("Vùng gợi ý được thêm tự động. Hãy kiểm tra trước khi xóa.")
+                text: root.tab === 0 ? (root.subtitleMode === "gaussian" ? qsTr("Che phụ đề gốc bằng dải nền làm mờ ngang. Giữ màu sắc và chuyển động của hình ảnh phía sau.") : root.blurSelected ? qsTr("Tự nhận diện và làm mờ phụ đề theo khung hình.") : qsTr("Tự nhận diện phụ đề trong hình và tái tạo nền bằng LaMa.")) : qsTr("Vùng gợi ý được thêm tự động. Hãy kiểm tra trước khi xóa.")
                 color: Theme.textMuted; wrapMode: Text.WordWrap
+            }
+            ColumnLayout {
+                visible: root.tab === 0 && root.subtitleMode === "gaussian"
+                Layout.fillWidth: true
+                Text { text: qsTr("Độ mờ") + " · " + root.gaussianStrength + "%"; color: Theme.text }
+                Slider {
+                    Layout.fillWidth: true
+                    from: 0; to: 200; stepSize: 1
+                    value: root.gaussianStrength
+                    enabled: !lama.busy
+                    onMoved: root.gaussianStrength = Math.round(value)
+                }
+                Text { text: qsTr("Màu nền") + " · " + root.gaussianOpacity + "%"; color: Theme.text }
+                RowLayout {
+                    Repeater {
+                        model: root.gaussianColors
+                        Rectangle {
+                            required property string modelData
+                            width: 26; height: 26; radius: 4; color: modelData
+                            border.width: root.gaussianColor.toString().toUpperCase() === modelData ? 3 : 1
+                            border.color: Theme.outlineStrong
+                            MouseArea { anchors.fill: parent; enabled: !lama.busy; onClicked: root.gaussianColor = modelData }
+                        }
+                    }
+                    StudioButton { text: "+"; enabled: !lama.busy; onClicked: gaussianPicker.open() }
+                }
+                Slider {
+                    Layout.fillWidth: true
+                    from: 0; to: 100; stepSize: 1; value: root.gaussianOpacity
+                    enabled: !lama.busy
+                    onMoved: root.gaussianOpacity = Math.round(value)
+                }
+                StudioButton {
+                    text: qsTr("Xem trước kết quả")
+                    enabled: !!root.sourcePath && !lama.busy
+                    onClicked: root.refresh(true)
+                }
             }
             RowLayout {
                 visible: root.tab < 3

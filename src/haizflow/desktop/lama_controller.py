@@ -20,6 +20,13 @@ class _Worker(QObject):
     @Slot()
     def run(self):
         try:
+            if self.args[2].startswith("sub-gaussian"):
+                from haizflow.pipeline.huaha_blur import render_blur
+                from haizflow.pipeline.huaha_gaussian import settings_from_mode
+                render_blur(self.args[0], self.args[1], self.args[3], self.progress.emit, self.stop, self.pause,
+                            gaussian=settings_from_mode(self.args[2]))
+                self.finished.emit("Đã xuất video.", True)
+                return
             if self.args[2] == "sub-blur":
                 from haizflow.pipeline.huaha_blur import render_blur
                 render_blur(self.args[0], self.args[1], self.args[3], self.progress.emit, self.stop, self.pause)
@@ -79,7 +86,12 @@ class _WorkspaceWorker(QObject):
                                    (" Lỗi: " + "; ".join(errors) if errors else ""), not errors)
                 return
             source, seconds, mode, regions, protect, processed, target = self.args
-            blur_only = mode == "sub-blur"
+            gaussian_mode = mode.startswith("sub-gaussian")
+            gaussian_settings = None
+            if gaussian_mode:
+                from haizflow.pipeline.huaha_gaussian import settings_from_mode
+                gaussian_settings = settings_from_mode(mode)
+            blur_only = mode == "sub-blur" or gaussian_mode
             if processed and not blur_only:
                 from haizflow.services.resource_packs import ResourcePackManager
                 manager = ResourcePackManager()
@@ -105,7 +117,13 @@ class _WorkspaceWorker(QObject):
                                 for x, y, r, b in tracked_boxes]
             if mode == "sub" and not processed and not regions:
                 try:
-                    if blur_only:
+                    if gaussian_mode:
+                        from haizflow.pipeline.huaha_gaussian import detect_bands
+                        from haizflow.pipeline.lama_removal import region_box
+                        h, w = frame.shape[:2]
+                        detected = [list(band) for band in detect_bands(frame)]
+                        boxes = [region_box(band, w, h) for band in detected]
+                    elif blur_only:
                         from haizflow.pipeline.huaha_detector import detect_region, expand_subtitle_box
                         box = detect_region(frame)
                         if box:
@@ -135,6 +153,9 @@ class _WorkspaceWorker(QObject):
                 protected = region_box(found, width, height) if found and protect and mode in ("watermark", "logo") else None
                 if tracked_boxes is not None:
                     boxes = tracked_boxes
+                elif gaussian_mode and not regions:
+                    from haizflow.pipeline.huaha_gaussian import detect_bands
+                    boxes = [region_box(band, width, height) for band in detect_bands(frame)]
                 elif mode == "sub" and not regions:
                     if blur_only:
                         from haizflow.pipeline.huaha_detector import expand_subtitle_box
@@ -146,7 +167,15 @@ class _WorkspaceWorker(QObject):
                 else:
                     boxes = [item["box"] for item in normalize_regions(regions, width, height, 1e12)
                              if item["start"] <= seconds < item["end"]]
-                if blur_only:
+                if gaussian_mode:
+                    from haizflow.pipeline.huaha_gaussian import apply_bands
+                    from haizflow.pipeline.huaha_pro import expand_bounds
+                    expanded = []
+                    for box in boxes:
+                        x,y,r,b = expand_bounds(box, width, height) if regions else box
+                        expanded.append((100*x/width,100*y/height,100*(r-x)/width,100*(b-y)/height))
+                    frame = apply_bands(frame, expanded, gaussian_settings)
+                elif blur_only:
                     from haizflow.pipeline.huaha_blur import blur_frame
                     for box in boxes:
                         x,y,r,b = box
@@ -417,7 +446,7 @@ class LamaController(QObject):
     @Slot(str, str, str, "QVariantList", bool, result=bool)
     def startProtected(self, source, destination, mode, region, protect):
         if self._busy or not source or not destination: return False
-        if mode != "sub-blur" and not self.ready():
+        if mode != "sub-blur" and not mode.startswith("sub-gaussian") and not self.ready():
             self._message = "Hãy cài LaMa trong Cài đặt → Gói tài nguyên."
             self.changed.emit()
             return False
