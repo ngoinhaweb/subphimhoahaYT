@@ -83,6 +83,17 @@ Item {
         next.push({box: box, start: 0, end: lama.duration, track: tab === 0 ? subtitleTracking : false})
         regions = next; selected = next.length - 1
     }
+    function addDrawnRegion(box) {
+        if (tab === 0 && !blurSelected) {
+            const dx = 400 / lama.frameWidth
+            const dy = 400 / lama.frameHeight
+            const left = Math.max(0, box[0] - dx)
+            const top = Math.max(0, box[1] - dy)
+            const right = Math.min(100, box[0] + box[2] + dx)
+            const bottom = Math.min(100, box[1] + box[3] + dy)
+            addRegion([left, top, right-left, bottom-top])
+        } else addRegion(box)
+    }
     function updateRegion(patch) {
         if (selected < 0 || selected >= regions.length) return
         let next = regions.slice()
@@ -242,7 +253,7 @@ Item {
                     anchors.centerIn: parent
                     width: frameImage.paintedWidth
                     height: frameImage.paintedHeight
-                    visible: root.tab === 0 && !root.processed && root.regions.length === 0 && frameImage.status === Image.Ready
+                    visible: root.tab === 0 && !root.processed && frameImage.status === Image.Ready
                     Repeater {
                         model: lama.detectedBoxes
                         Rectangle {
@@ -290,7 +301,7 @@ Item {
                                 const w = Math.abs(endpoint.x - origin.x)
                                 const h = Math.abs(endpoint.y - origin.y)
                                 if (w >= 5 && h >= 5)
-                                    root.addRegion([100*x/width, 100*y/height, 100*w/width, 100*h/height])
+                                    root.addDrawnRegion([100*x/width, 100*y/height, 100*w/width, 100*h/height])
                             }
                             drawing = false
                         }
@@ -313,6 +324,7 @@ Item {
                             required property int index
                             required property var modelData
                             property var draft: null
+                            visible: !(root.tab === 0 && !root.blurSelected && modelData.track && root.seconds > 0)
                             readonly property var shownBox: draft || modelData.box
                             x: canvas.width * shownBox[0] / 100
                             y: canvas.height * shownBox[1] / 100

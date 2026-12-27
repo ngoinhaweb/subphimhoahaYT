@@ -83,6 +83,16 @@ class _WorkspaceWorker(QObject):
                 mode = "sub"
             frame = read_frame(source, seconds)
             detected, detection_error = [], ""
+            tracked_boxes = None
+            if not blur_only and mode == "sub" and regions and any(item.get("track") for item in regions):
+                from haizflow.pipeline.huaha_lama_tracking import tracked_subtitle_boxes
+                height, width = frame.shape[:2]
+                tracked_boxes, tracked_frame = tracked_subtitle_boxes(source, seconds, regions, width, height)
+                if tracked_frame is not None:
+                    frame = tracked_frame
+                if not processed:
+                    detected = [[100*x/width, 100*y/height, 100*(r-x)/width, 100*(b-y)/height]
+                                for x, y, r, b in tracked_boxes]
             if mode == "sub" and not processed and not regions:
                 try:
                     from haizflow.pipeline.huaha_detector import detect_region
@@ -108,7 +118,7 @@ class _WorkspaceWorker(QObject):
                     from haizflow.pipeline.huaha_detector import expand_subtitle_box
                     found = expand_subtitle_box(found, width, height)
                 protected = region_box(found, width, height) if found and protect and mode in ("watermark", "logo") else None
-                boxes = ([region_box(found, width, height)] if found else []) if mode == "sub" and not regions else [
+                boxes = tracked_boxes if tracked_boxes is not None else ([region_box(found, width, height)] if found else []) if mode == "sub" and not regions else [
                     item["box"] for item in normalize_regions(regions, width, height, 1e12)
                     if item["start"] <= seconds < item["end"]]
                 if blur_only:

@@ -169,6 +169,7 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
     from haizflow.pipeline.huaha_masks import _frames
     from haizflow.pipeline.huaha_detector import detect_region, expand_subtitle_box
     from haizflow.pipeline.cleanframe_regions import LocalTracker, normalize_regions
+    from haizflow.pipeline.huaha_lama_tracking import SubtitleRegionTracker
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination or destination.exists():
         raise ValueError("Hãy chọn tệp đầu ra mới để giữ nguyên video gốc.")
@@ -185,7 +186,8 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
         items = [region] if region and isinstance(region[0], (int, float)) else region
         if not items: raise ValueError("Hãy chọn ít nhất một vùng cần xóa.")
         regions = normalize_regions(items, width, height, duration)
-        trackers = [LocalTracker() if item["track"] else None for item in regions]
+        tracker_type = SubtitleRegionTracker if mode == "sub" else LocalTracker
+        trackers = [tracker_type() if item["track"] else None for item in regions]
     else:
         regions, trackers = [], []
     inpainter = LamaInpainter(model_path)
