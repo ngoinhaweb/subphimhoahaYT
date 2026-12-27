@@ -31,11 +31,11 @@ def discover(folder):
     return videos[0].resolve(), subtitles[0].resolve()
 
 
-def mark_project(project, video, subtitle):
+def mark_project(project, video, subtitle, *, pro=False):
     from haizflow.utils.atomic_file import atomic_json
 
     atomic_json(Path(project["project_root"]) / MARKER,
-                {"version": 1, "video": str(video), "subtitle": str(subtitle),
+                {"version": 1, "variant": "pro" if pro else "autovn", "video": str(video), "subtitle": str(subtitle),
                  "output_directory": str(Path(project["project_directory"]))}, indent=2)
 
 
@@ -50,6 +50,11 @@ def project_settings(key):
         return data if data.get("version") == 1 else None
     except (OSError, ValueError, TypeError, KeyError):
         return None
+
+
+def is_pro(key):
+    settings = project_settings(key)
+    return bool(settings and settings.get("variant") == "pro")
 
 
 def preset(config):
@@ -165,7 +170,14 @@ def publish_mask_layer(video_id, path):
     if not Path(path).is_file():
         raise ValueError("Chưa có dữ liệu che phụ đề.")
 
-    editor_documents.mutate(video, configure_mask_layer)
+    pro = is_pro(video.project_key)
+    def configure(doc):
+        configure_mask_layer(doc)
+        if pro:
+            from haizflow.services import ocr_layers
+            clip = next(c for c in doc.clips if c.clip_id == ocr_layers.PRIMARY_CLIP)
+            clip.metadata.setdefault("white_opacity", 15)
+    editor_documents.mutate(video, configure)
 
 
 def configure_mask_layer(doc):

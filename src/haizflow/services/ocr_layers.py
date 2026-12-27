@@ -210,6 +210,8 @@ def layers(video, document, detected=None) -> list[dict]:
             **({"motion_size": motion_size} if motion_size else {}),
             "mode": mode,
             **({"blur_strength": strength} if mode == "blur" and strength != 100 else {}),
+            **({"white_opacity": max(0, min(100, int(clip.metadata["white_opacity"])))}
+               if dynamic and "white_opacity" in clip.metadata else {}),
             "start_ms": start,
             "duration_ms": duration,
             "enabled": (clip.enabled and tracks[clip.track_id].visible

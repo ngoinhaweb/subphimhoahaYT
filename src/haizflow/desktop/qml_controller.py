@@ -3834,6 +3834,11 @@ class HaizFlowController(QObject):
         from haizflow.services.huaha_automation import project_settings
         return bool(project_settings(self._selected_project_key))
 
+    @Property(bool, notify=projectSetupChanged)
+    def isHoaHaProProject(self):
+        from haizflow.services.huaha_automation import is_pro
+        return is_pro(self._selected_project_key)
+
     @Property(str, notify=selectedVideoChanged)
     def hoaHaAutomationState(self):
         video = self._selected_video()
@@ -4153,7 +4158,7 @@ class HaizFlowController(QObject):
 
     @Slot(str, str, str, result=bool)
     def prepareProject(self, project_name, project_directory, project_type):
-        if project_type == "huaha":
+        if project_type in ("huaha", "huaha-pro"):
             from haizflow.services import huaha_automation, project_store
             try:
                 source, subtitles = huaha_automation.discover(project_directory)
@@ -4165,7 +4170,7 @@ class HaizFlowController(QObject):
                 return False
             try:
                 project = project_store.get_project(self._selected_project_key)
-                huaha_automation.mark_project(project, source, subtitles)
+                huaha_automation.mark_project(project, source, subtitles, pro=project_type == "huaha-pro")
                 self.projectSetupChanged.emit()
             except (OSError, ValueError, TypeError) as exc:
                 self.appAlertRequested.emit("Dự án Hoa Hạ", str(exc), "warning")
@@ -5884,6 +5889,22 @@ class HaizFlowController(QObject):
                 clip.enabled = True
 
         changed = self._apply_editor_mutation("update_ocr_layer", update, merge_key=f"ocr:{clip_id}")
+        if changed:
+            self.selectedVideoChanged.emit()
+        return changed
+
+    @Slot(str, int, result=bool)
+    def setHoaHaProWhiteOpacity(self, clip_id, opacity):
+        from haizflow.services import huaha_automation, ocr_layers
+        video = self._selected_video()
+        if (not video or not huaha_automation.is_pro(video.project_key)
+                or clip_id != ocr_layers.PRIMARY_CLIP):
+            return False
+        def update(document):
+            clip = editor_documents.clip_by_id(document, clip_id)
+            if clip and not self._editor_track_locked(document, clip.track_id):
+                clip.metadata["white_opacity"] = max(0, min(100, int(opacity)))
+        changed = self._apply_editor_mutation("huaha_pro_white", update, merge_key="huaha-pro-white")
         if changed:
             self.selectedVideoChanged.emit()
         return changed

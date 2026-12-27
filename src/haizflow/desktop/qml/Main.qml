@@ -576,6 +576,10 @@ ApplicationWindow {
                 root.workspaceReturnRoute = root.routeSingleProjects;
                 projectSetupDialogLoader.invoke("openForType", ["single"]);
             }
+            onNewHoaHaProProjectRequested: {
+                root.workspaceReturnRoute = root.routeManualProjects;
+                projectSetupDialogLoader.invoke("openForType", ["huaha-pro"]);
+            }
             onNewHoaHaProjectRequested: {
                 root.workspaceReturnRoute = root.routeManualProjects;
                 projectSetupDialogLoader.invoke("openForType", ["huaha"]);

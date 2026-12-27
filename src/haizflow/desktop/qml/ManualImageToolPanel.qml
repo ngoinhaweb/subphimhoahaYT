@@ -148,6 +148,38 @@ ColumnLayout {
                 }
             }
         }
+        RowLayout {
+            visible: controller.isHoaHaProProject && imagePane.primary && imagePane.draftTreatment === "blur"
+            Layout.fillWidth: true
+            SettingLabel { text: qsTr("Nền trắng"); Layout.fillWidth: true }
+            Text {
+                text: String(Math.round(whiteSlider.value)) + "%"
+                color: Theme.text
+            }
+        }
+        AppSlider {
+            id: whiteSlider
+            objectName: "huahaProWhiteOpacity"
+            Layout.fillWidth: true
+            visible: controller.isHoaHaProProject && imagePane.primary && imagePane.draftTreatment === "blur"
+            enabled: imagePane.canAdjustBlur
+            from: 0
+            to: 100
+            stepSize: 1
+            live: false
+            property int initialValue: 15
+            value: Number(imagePane.selectedLayer.white_opacity ?? 15)
+            onMoved: {
+                if (visible && enabled && !pressed)
+                    controller.setHoaHaProWhiteOpacity(imagePane.clipId, Math.round(valueAt(position)));
+            }
+            onPressedChanged: {
+                if (pressed)
+                    initialValue = Math.round(value);
+                else if (visible && enabled && Math.round(valueAt(position)) !== initialValue)
+                    controller.setHoaHaProWhiteOpacity(imagePane.clipId, Math.round(valueAt(position)));
+            }
+        }
         Text {
             objectName: "ocrTreatmentHint"
             Layout.fillWidth: true

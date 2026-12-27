@@ -67,4 +67,9 @@ Item {
         blurMax: 48
         blurMultiplier: Math.max(0, root.radius / 48 - 1)
     }
+    Rectangle {
+        anchors.fill: parent
+        color: "white"
+        opacity: Math.max(0, Math.min(100, Number(root.region.white_opacity ?? 0))) / 100
+    }
 }

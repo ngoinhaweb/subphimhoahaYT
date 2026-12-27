@@ -9,6 +9,7 @@ Rectangle {
     id: root
 
     signal newSingleProjectRequested
+    signal newHoaHaProProjectRequested
     signal newHoaHaProjectRequested
     signal openExistingProjectRequested
     signal manualProjectRequested
@@ -289,6 +290,7 @@ Rectangle {
             newSingleProjectItem.implicitWidth,
             openExistingProjectItem.implicitWidth,
             newHoaHaProjectItem.implicitWidth,
+            newHoaHaProProjectItem.implicitWidth,
             newManualProjectItem.implicitWidth,
             newBatchProjectItem.implicitWidth,
             newDownloadProjectItem.implicitWidth,
@@ -313,6 +315,12 @@ Rectangle {
             id: newHoaHaProjectItem
             text: qsTr("Sub phim Hoa Hạ autovn")
             onTriggered: root.newHoaHaProjectRequested()
+        }
+
+        AppMenuItem {
+            id: newHoaHaProProjectItem
+            text: qsTr("Sub phim Hoa Hạ Pro")
+            onTriggered: root.newHoaHaProProjectRequested()
         }
 
         AppMenuItem {

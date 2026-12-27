@@ -97,7 +97,10 @@ Rectangle {
                 const region = gesture && gesture.id === layer.clip_id ? gesture.region : Automation.maskRegionAt(layer, ms);
                 const strength = strengthGesture && strengthGesture.id === layer.clip_id
                     ? strengthGesture.strength : layer.blur_strength;
-                return strength === undefined ? region : Object.assign({}, region, {blur_strength: strength});
+                const settings = {};
+                if (strength !== undefined) settings.blur_strength = strength;
+                if (layer.white_opacity !== undefined) settings.white_opacity = layer.white_opacity;
+                return Object.assign({}, region, settings);
             }).filter(region => Number(region.width_percent || 0) > 0 && Number(region.height_percent || 0) > 0);
     }
     readonly property bool waitingForLiveBlurBase: resultFallbackBaked && !allowBakedResultFallback
