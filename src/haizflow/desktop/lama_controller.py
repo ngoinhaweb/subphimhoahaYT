@@ -80,6 +80,15 @@ class _WorkspaceWorker(QObject):
                 return
             source, seconds, mode, regions, protect, processed, target = self.args
             blur_only = mode == "sub-blur"
+            if processed and not blur_only:
+                from haizflow.services.resource_packs import ResourcePackManager
+                manager = ResourcePackManager()
+                if manager.status("model-lama-inpainting") != "installed":
+                    self.finished.emit("Thiếu hoặc hỏng model LaMa. Mở Cài đặt → Gói tài nguyên → LaMa để cài hoặc sửa.", False)
+                    return
+                if mode == "sub" and manager.status("engine-lama-cuda") != "installed":
+                    self.finished.emit("Hãy cài LaMa CUDA trong Cài đặt → Gói tài nguyên.", False)
+                    return
             if blur_only:
                 mode = "sub"
             frame = read_frame(source, seconds)

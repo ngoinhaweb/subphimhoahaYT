@@ -205,11 +205,12 @@ def built_in_pack_definitions() -> tuple[ResourcePackDefinition, ...]:
         )
 
     from haizflow.services import douyin_component as browser
+    from haizflow.services.lama_cuda_runtime import DOWNLOAD_SIZE as LAMA_CUDA_DOWNLOAD_SIZE
     definitions: list[ResourcePackDefinition] = [
         ResourcePackDefinition(
             pack_id="engine-lama-cuda", label="LaMa CUDA · Xóa sub bằng GPU NVIDIA",
             group="processor", version="1", capability="engine", backend="gpu",
-            engine_modules=("onnxruntime",), download_size=2_000_000_000,
+            engine_modules=("onnxruntime",), download_size=LAMA_CUDA_DOWNLOAD_SIZE,
             installed_size=2_600_000_000,
         ),
         ResourcePackDefinition(
@@ -457,6 +458,8 @@ class ResourcePackManager:
         return None
 
     def archive_available(self, pack_id: str) -> bool:
+        if pack_id == "engine-lama-cuda":
+            return True
         definition = self.definitions[pack_id]
         return bool(definition.archive_url or definition.archive_parts or self.offline_archive_path(pack_id))
 
@@ -549,6 +552,12 @@ class ResourcePackManager:
             return installed(marker.parent)
         try:
             payload = json.loads(marker.read_text(encoding="utf-8"))
+            if definition.pack_id == "engine-lama-cuda" and payload.get("runtime_format") == "wheels-v1":
+                from haizflow.services.lama_cuda_runtime import runtime_valid
+                return (payload.get("pack_id") == definition.pack_id
+                        and payload.get("version") == definition.version
+                        and payload.get("protocol_version") == definition.protocol_version
+                        and runtime_valid(marker.parent))
             engine = json.loads((marker.parent / "engine.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return False
@@ -658,6 +667,15 @@ class ResourcePackManager:
     def download_bytes(self, pack_id: str) -> int:
         """Return bytes still needed for this install unit."""
         definition = self.definitions[pack_id]
+        if pack_id == "engine-lama-cuda":
+            from haizflow.services.lama_cuda_runtime import WHEEL_ASSETS
+            if self._engine_is_valid(definition):
+                return 0
+            root = resource_packages_dir()
+            return sum(max(0, asset.size - min(asset.size, path.stat().st_size if path.is_file() else 0))
+                       for asset in WHEEL_ASSETS
+                       for path in [root / (asset.relative_path if (root / asset.relative_path).is_file()
+                                            else asset.relative_path + ".part")])
         if definition.engine_modules:
             if self.offline_archive_path(pack_id) is not None:
                 return 0
@@ -912,6 +930,15 @@ class ResourcePackManager:
                 return self._bundled_engine_command(definition, str(command_name))
             return []
         root = self._engine_marker(definition).parent.resolve()
+        if pack_id == "engine-lama-cuda":
+            marker = json.loads((root / "complete.json").read_text(encoding="utf-8"))
+            if marker.get("runtime_format") == "wheels-v1":
+                from haizflow.services.lama_cuda_runtime import worker_command
+                if command_name == "rpc_command":
+                    return worker_command(root, "rpc")
+                if command_name == "smoke_command":
+                    return worker_command(root, "--smoke")
+                return []
         try:
             payload = json.loads((root / "engine.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -924,6 +951,21 @@ class ResourcePackManager:
         executable = (root / command[0]).resolve()
         if not executable.is_relative_to(root) or not executable.is_file():
             return []
+        if command_name == "hymt2_server":
+            # Older engine builds resolve their data directory beside the engine
+            # executable. Give them the same resource store as Core so installed
+            # translation models remain available after extraction or a move.
+            from haizflow.update.filesystem import atomic_json, no_links
+
+            pointer = root / "runtime/data/resource-storage.json"
+            no_links(pointer)
+            expected = {"version": RESOURCE_STATE_VERSION, "path": str(self.storage_root)}
+            try:
+                current = json.loads(pointer.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                current = None
+            if current != expected:
+                atomic_json(pointer, expected)
         substitutions = {
             "{models_dir}": str(models_dir()),
             "{resource_root}": str(self.storage_root),
@@ -1022,6 +1064,9 @@ class ResourcePackManager:
         if not repair and self.status(pack_id) in {"installed", "bundled"}:
             progress(pack_id, ModelProgress("ready", definition.label, "", 1, 1))
             return
+        if pack_id == "engine-lama-cuda":
+            self._install_lama_cuda(definition, progress)
+            return
         if definition.engine_modules and self.archive_available(pack_id):
             self._install_engine_archive(definition, progress)
             return
@@ -1051,6 +1096,67 @@ class ResourcePackManager:
 
                 atomic_json(models_dir() / "demucs/profiles" / f"{pack_id}.json",
                             {"pack_id": pack_id, "version": definition.version})
+        finally:
+            with self._lock:
+                self._active.discard(pack_id)
+                self._cancel_events.pop(pack_id, None)
+
+    def _install_lama_cuda(self, definition, progress):
+        from haizflow.services.lama_cuda_runtime import WHEEL_ASSETS, extract_runtime
+        from haizflow.update.filesystem import atomic_json
+
+        pack_id = definition.pack_id
+        cancel = threading.Event()
+        with self._lock:
+            if pack_id in self._active:
+                return
+            self._active.add(pack_id)
+            self._cancel_events[pack_id] = cancel
+        target = self._engine_marker(definition).parent
+        from haizflow.update.filesystem import no_links
+        no_links(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        backup = target.with_name(target.name + ".backup-" + str(os.getpid()))
+        try:
+            packages = resource_packages_dir()
+            packages.mkdir(parents=True, exist_ok=True)
+            needed = self.download_bytes(pack_id) + definition.installed_size + MINIMUM_OPERATIONAL_FREE_BYTES
+            if shutil.disk_usage(packages).free < needed:
+                raise ResourcePackError("Không đủ dung lượng để cài LaMa CUDA.")
+            def download_progress(event):
+                if event.state == "ready":
+                    event = ModelProgress("verifying", definition.label, "Đang chuẩn bị giải nén",
+                                          event.total_bytes, event.total_bytes, "transfer")
+                progress(pack_id, event)
+            install_model_assets(packages, WHEEL_ASSETS, progress=download_progress, cancel_event=cancel)
+            with tempfile.TemporaryDirectory(prefix=".lama-cuda-", dir=target.parent) as temporary:
+                staging = Path(temporary) / "runtime"
+                extracted = 0
+                def report(label):
+                    nonlocal extracted
+                    extracted += 1
+                    progress(pack_id, ModelProgress("installing", label, "Đang giải nén " + label,
+                                                    extracted, len(WHEEL_ASSETS), "installing"))
+                extract_runtime(packages, staging, cancel, report)
+                atomic_json(staging / "complete.json", {
+                    "pack_id": pack_id, "version": definition.version,
+                    "protocol_version": definition.protocol_version, "runtime_format": "wheels-v1"})
+                if backup.exists():
+                    raise ResourcePackError("Còn bản sao khôi phục LaMa CUDA. Hãy kiểm tra thư mục tài nguyên.")
+                if target.exists():
+                    os.replace(target, backup)
+                try:
+                    os.replace(staging, target)
+                except OSError:
+                    if backup.exists():
+                        os.replace(backup, target)
+                    raise
+                if backup.exists():
+                    shutil.rmtree(backup)
+            # The verified wheels are installation media, not a second runtime copy.
+            for asset in WHEEL_ASSETS:
+                (packages / asset.relative_path).unlink(missing_ok=True)
+            progress(pack_id, ModelProgress("ready", definition.label, "LaMa CUDA đã sẵn sàng", 1, 1))
         finally:
             with self._lock:
                 self._active.discard(pack_id)
@@ -1453,6 +1559,12 @@ class ResourcePackManager:
     def verify_installed(self, pack_id: str, *, cancel_event=None) -> None:
         """Run a native runtime smoke test or verify the model's pinned files."""
         definition = self.definitions[pack_id]
+        if pack_id == "engine-lama-cuda":
+            root = self._engine_marker(definition).parent
+            if (root / "runtime-files.json").is_file():
+                if not self._engine_is_valid(definition):
+                    raise ResourcePackError("LaMa CUDA thiếu hoặc hỏng thư viện. Hãy sửa gói tài nguyên.")
+                return
         if definition.engine_modules:
             self._verify_engine_staging(definition, self._engine_marker(definition).parent, cancel_event=cancel_event)
         else:

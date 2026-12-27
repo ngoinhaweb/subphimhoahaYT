@@ -20,7 +20,9 @@ def resource_score(root):
         return 0
     try:
         engines = sum(1 for p in (root / "engines").glob("*/[0-9]*/complete.json")
-                      if p.is_file() and (p.parent / "engine.json").is_file())
+                      if p.is_file() and ((p.parent / "engine.json").is_file()
+                      or (p.parent.parent.name == "engine-lama-cuda"
+                          and (p.parent / "onnxruntime/__init__.py").is_file())))
         model_root = root / "models"
         models = sum(1 for pattern in (".haizflow-*-integrity.json", "*/.haizflow-*-integrity.json",
                                        "*/*/.haizflow-*-integrity.json")
