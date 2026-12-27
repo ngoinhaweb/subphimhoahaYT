@@ -13,8 +13,10 @@ Item {
     property bool srtEnabled: false
     property bool canRemoveSrt: false
     property bool hoaHaVisible: false
+    property bool gianTheViet: false
     property string hoaHaState: "idle"
     signal hoaHaToggled()
+    signal hoaHaStarted()
     signal toolSelected(int index)
 
     ListView {
@@ -22,7 +24,7 @@ Item {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: hoaHaVisible ? automationButton.top : fileActions.top
+        anchors.bottom: hoaHaVisible ? (gianTheViet ? startButton.top : automationButton.top) : fileActions.top
         anchors.margins: Theme.space8
         clip: true
         spacing: 2
@@ -82,6 +84,20 @@ Item {
     }
 
     StudioButton {
+        id: startButton
+        objectName: "gianTheVietStartButton"
+        visible: root.hoaHaVisible && root.gianTheViet
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: automationButton.top
+        anchors.margins: Theme.space8
+        text: qsTr("Bắt đầu")
+        variant: "primary"
+        enabled: root.hoaHaState === "idle"
+        onClicked: root.hoaHaStarted()
+    }
+
+    StudioButton {
         id: automationButton
         objectName: "hoaHaAutomationButton"
         visible: root.hoaHaVisible
@@ -91,8 +107,9 @@ Item {
         anchors.margins: Theme.space8
         text: root.hoaHaState === "running" ? qsTr("Tạm dừng")
             : root.hoaHaState === "pausing" ? qsTr("Đang tạm dừng…")
-            : root.hoaHaState === "paused" ? qsTr("Tiếp tục") : qsTr("Chạy tự động Hoa Hạ")
-        enabled: root.hoaHaState !== "pausing"
+            : root.hoaHaState === "paused" ? qsTr("Tiếp tục")
+            : root.gianTheViet ? qsTr("Tạm dừng") : qsTr("Chạy tự động Hoa Hạ")
+        enabled: root.hoaHaState !== "pausing" && (!root.gianTheViet || root.hoaHaState !== "idle")
         variant: "ghost"
         onClicked: root.hoaHaToggled()
     }

@@ -1938,7 +1938,8 @@ def _run_subtitle(video, _reporter) -> None:
 
 
 def _run_image(video, reporter) -> None:
-    if not video.remove_original_subtitles:
+    from haizflow.services.huaha_automation import is_gian_the_viet
+    if not video.remove_original_subtitles or is_gian_the_viet(getattr(video, "project_key", None)):
         return
     expected = ocr_signature(video)
     cached = manual_artifacts.resolve(video.video_id, "ocr_region", expected)
@@ -2592,8 +2593,9 @@ def _run_export(video, reporter) -> None:
             render_input = _video_input(video)
             prepared = None
             from haizflow.services.huaha_automation import project_settings
-            huaha = bool(project_settings(getattr(video, "project_key", "")))
-            if huaha:
+            settings = project_settings(getattr(video, "project_key", ""))
+            huaha = bool(settings)
+            if huaha and settings.get("variant") != "gian-the-viet":
                 from haizflow.pipeline.huaha_masks import render_masks, mask_layer_enabled
                 if mask_layer_enabled(video):
                     prepared = staging / "masked-source.mp4"

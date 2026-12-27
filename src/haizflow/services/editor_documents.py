@@ -94,11 +94,11 @@ def _replace_source_audio_with_separated_bed(video, document: EditorDocument) ->
     The source-audio bus remains the routing slot used by preview and export.
     User audio clips and the original video/audio files are never removed.
     """
-    from haizflow.services.huaha_automation import is_pro
+    from haizflow.services.huaha_automation import uses_pro_audio
 
     # Pro owns its source/added-audio routing. Never recreate the automatic
     # separated bed during timeline reconciliation or project reopening.
-    if is_pro(getattr(video, "project_key", None)):
+    if uses_pro_audio(getattr(video, "project_key", None)):
         return False
 
     from haizflow.pipeline.manual_tools import _separated_background
@@ -700,15 +700,17 @@ def save(video, document: EditorDocument, *, bump_revision: bool = True) -> Edit
 
 def ensure(video) -> EditorDocument:
     from haizflow.services.ocr_layers import ensure_primary
+    from haizflow.services.huaha_automation import is_gian_the_viet
     from haizflow.services.result_segments import ensure as ensure_result
 
     existing = load(video.video_id)
     if existing is not None:
         current_video = video_store.get_video(video.video_id) or video
         reconciled = _reconcile_media_assets(current_video, existing)
-        primary_added = ensure_primary(reconciled)
+        vietnamese_variant = is_gian_the_viet(getattr(video, "project_key", None))
+        primary_added = False if vietnamese_variant else ensure_primary(reconciled)
         result_added = ensure_result(reconciled)
-        if (getattr(current_video, "files", {}) or {}).get("huaha_masks"):
+        if not vietnamese_variant and (getattr(current_video, "files", {}) or {}).get("huaha_masks"):
             from haizflow.services.huaha_automation import configure_mask_layer
             before = reconciled.model_dump()
             configure_mask_layer(reconciled)
@@ -741,7 +743,8 @@ def ensure(video) -> EditorDocument:
         shutil.copy2(metadata_path, backup_path)
     document = build_legacy_document(video)
     _replace_source_audio_with_separated_bed(video, document)
-    ensure_primary(document)
+    if not is_gian_the_viet(getattr(video, "project_key", None)):
+        ensure_primary(document)
     ensure_result(document)
     return save(video, document, bump_revision=False)
 

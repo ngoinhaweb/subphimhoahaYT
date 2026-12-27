@@ -247,6 +247,10 @@ def layers(video, document, detected=None) -> list[dict]:
 def render_region(video, detected=None, *, include_live_blur=True) -> dict | None:
     """Keep OCR layout geometry separate from the ordered render treatments."""
     from haizflow.services import editor_documents
+    from haizflow.services.huaha_automation import is_gian_the_viet
+
+    if is_gian_the_viet(getattr(video, "project_key", None)):
+        return None
 
     # Keep detector metadata (e.g. line height) only for an actual rectangle.
     if not _valid_region(detected):

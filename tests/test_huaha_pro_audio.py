@@ -49,8 +49,10 @@ def pro_setup(tmp_path, monkeypatch):
     return video, settings, doc, imports
 
 
-def test_pro_audio_preserves_user_layers_and_is_idempotent(tmp_path, pro_setup):
+@pytest.mark.parametrize("variant", ["pro", "gian-the-viet"])
+def test_pro_audio_preserves_user_layers_and_is_idempotent(tmp_path, pro_setup, variant):
     video, settings, doc, imports = pro_setup
+    settings["variant"] = variant
     (tmp_path / "music.MP3").touch()
     huaha_automation.configure_pro_audio(video, settings)
     assert doc.huaha_pro_source_removed and doc.huaha_pro_audio_initialized

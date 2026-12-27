@@ -14,7 +14,7 @@ ColumnLayout {
 
     StudioButton {
         Layout.fillWidth: true
-        visible: AppController.isHoaHaProject
+        visible: AppController.isHoaHaProject && !AppController.isGianTheVietProject
         text: qsTr("Chạy hoặc tiếp tục Sub phim Hoa Hạ autovn")
         variant: "primary"
         enabled: root.inspector.editable && !root.inspector.taskQueued && AppController.hasSelectedVideo

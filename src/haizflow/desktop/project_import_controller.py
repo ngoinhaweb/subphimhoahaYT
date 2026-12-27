@@ -52,6 +52,16 @@ class ProjectImportController:
         self._background_music_thread: threading.Thread | None = None
         self._background_music_task: dict | None = None
 
+    def _finish_huaha_import(self, video, settings):
+        if not settings:
+            return
+        if settings.get("variant") == "gian-the-viet":
+            video_store.update_video(video.video_id, manual_target_tool="", status="manual_ready",
+                                     step="manual_ready", step_detail="Nhấn Bắt đầu để chạy dự án", error=None)
+            return
+        video_store.update_video(video.video_id, manual_target_tool="huaha", status="pending", error=None)
+        self._host._enqueue_video(video.video_id)
+
     def _media_dialog_directory(self) -> str:
         """Start imports in the user's normal Explorer media locations.
 
@@ -115,8 +125,9 @@ class ProjectImportController:
         host = self._host
         config = host._build_config().model_copy(deep=True)
         from haizflow.services import huaha_automation
-        if huaha_automation.project_settings(getattr(host, "_selected_project_key", "")):
-            return huaha_automation.preset(config)
+        settings = huaha_automation.project_settings(getattr(host, "_selected_project_key", ""))
+        if settings:
+            return huaha_automation.preset(config, variant=settings.get("variant"))
         from haizflow.schemas.video import subtitle_style_for_project
 
         starting_style = subtitle_style_for_project(
@@ -539,10 +550,8 @@ class ProjectImportController:
                 else:
                     host._select_video(video)
                 from haizflow.services import huaha_automation
-                if huaha_automation.project_settings(project_key):
-                    video_store.update_video(video.video_id, manual_target_tool="huaha",
-                                             status="pending", error=None)
-                    host._enqueue_video(video.video_id)
+                settings = huaha_automation.project_settings(project_key)
+                self._finish_huaha_import(video, settings)
         elif operation == "replace" and created_ids:
             video = video_store.get_video(created_ids[0])
             if video:
@@ -1469,9 +1478,8 @@ class ProjectImportController:
             return False
         host._select_video(video)
         from haizflow.services import huaha_automation
-        if huaha_automation.project_settings(host._selected_project_key):
-            video_store.update_video(video.video_id, manual_target_tool="huaha", status="pending", error=None)
-            host._enqueue_video(video.video_id)
+        settings = huaha_automation.project_settings(host._selected_project_key)
+        self._finish_huaha_import(video, settings)
         host.refreshVideos()
         return True
 

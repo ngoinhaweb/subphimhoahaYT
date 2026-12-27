@@ -31,11 +31,11 @@ def discover(folder):
     return videos[0].resolve(), subtitles[0].resolve()
 
 
-def mark_project(project, video, subtitle, *, pro=False):
+def mark_project(project, video, subtitle, *, pro=False, gian_the_viet=False):
     from haizflow.utils.atomic_file import atomic_json
 
     atomic_json(Path(project["project_root"]) / MARKER,
-                {"version": 1, "variant": "pro" if pro else "autovn", "video": str(video), "subtitle": str(subtitle),
+                {"version": 1, "variant": "gian-the-viet" if gian_the_viet else "pro" if pro else "autovn", "video": str(video), "subtitle": str(subtitle),
                  "output_directory": str(Path(project["project_directory"]))}, indent=2)
 
 
@@ -57,7 +57,17 @@ def is_pro(key):
     return bool(settings and settings.get("variant") == "pro")
 
 
-def preset(config):
+def is_gian_the_viet(key):
+    settings = project_settings(key)
+    return bool(settings and settings.get("variant") == "gian-the-viet")
+
+
+def uses_pro_audio(key):
+    settings = project_settings(key)
+    return bool(settings and settings.get("variant") in {"pro", "gian-the-viet"})
+
+
+def preset(config, *, variant=None):
     style = config.subtitle_style.model_copy(update={
         "font_size": 84, "position_x_percent": 50, "position_y_percent": 92,
         "box_height_percent": 12, "letter_spacing": 1, "word_spacing": 0.5,
@@ -67,7 +77,7 @@ def preset(config):
         "project_type": "manual", "target_language": "vi", "tts_provider": "vieneu-gpu",
         "subtitle_style": style, "subtitle_layout_override": True,
         "tts_voice": "vieneu:Hải Đăng", "speaker_mode": "multiple",
-        "remove_original_subtitles": True, "original_subtitle_removal_mode": "blur",
+        "remove_original_subtitles": variant != "gian-the-viet", "original_subtitle_removal_mode": "blur",
         "enable_audio_separation": True, "original_video_volume": 60, "tts_volume": 100,
         "watermark_kind": "text", "watermark_text": "thuvientruyentranh.com",
         "watermark_moving": True, "watermark_opacity_percent": 20, "watermark_bold": True,
@@ -120,20 +130,21 @@ def run(video_id, on_subtitle_published=None):
     check_cancellation(video_id)
     video_store.update_video(video_id, tts_provider="vieneu-gpu", tts_voice="vieneu:Hải Đăng",
                              speaker_mode="multiple", subtitle_language="vi")
-    from haizflow.pipeline.huaha_masks import prepare_masks
-    mask_path = prepare_masks(video_id)
-    publish_mask_layer(video_id, mask_path)
+    if settings.get("variant") != "gian-the-viet":
+        from haizflow.pipeline.huaha_masks import prepare_masks
+        mask_path = prepare_masks(video_id)
+        publish_mask_layer(video_id, mask_path)
     for tool in ("separation", "voice"):
         check_cancellation(video_id)
         manual_tools.run_manual_tool_sync(video_id, tool)
         current = video_store.get_video(video_id)
         if not current or current.status in {"failed", "error", "paused", "cancelled"}:
             return
-        if tool == "separation" and settings.get("variant") == "pro":
+        if tool == "separation" and settings.get("variant") in {"pro", "gian-the-viet"}:
             configure_pro_audio(current, settings)
     from haizflow.services import editor_documents
     current = video_store.get_video(video_id)
-    if settings.get("variant") != "pro":
+    if settings.get("variant") not in {"pro", "gian-the-viet"}:
         editor_documents.replace_separated_source_audio_layer(current)
         add_separated_bed(current)
     for tool in ("audio", "export"):
@@ -177,7 +188,7 @@ def configure_pro_audio(video, settings):
     from haizflow.pipeline.manual_tools import _separated_background
     from haizflow.services import editor_documents, manual_media_layers, video_store
 
-    if settings.get("variant") != "pro" or not is_pro(video.project_key):
+    if settings.get("variant") not in {"pro", "gian-the-viet"} or not uses_pro_audio(video.project_key):
         return
     if not _separated_background(video):
         raise ValueError("Chưa có kết quả tách âm thanh hợp lệ.")

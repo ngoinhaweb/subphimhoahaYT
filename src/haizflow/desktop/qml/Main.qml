@@ -580,6 +580,10 @@ ApplicationWindow {
                 root.workspaceReturnRoute = root.routeManualProjects;
                 projectSetupDialogLoader.invoke("openForType", ["huaha-pro"]);
             }
+            onNewGianTheVietProjectRequested: {
+                root.workspaceReturnRoute = root.routeManualProjects;
+                projectSetupDialogLoader.invoke("openForType", ["gian-the-viet"]);
+            }
             onNewHoaHaProjectRequested: {
                 root.workspaceReturnRoute = root.routeManualProjects;
                 projectSetupDialogLoader.invoke("openForType", ["huaha"]);

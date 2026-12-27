@@ -1631,10 +1631,12 @@ Item {
         parent: leftDock
         anchors.fill: parent
         hoaHaVisible: AppController.isHoaHaProject && AppController.hasSelectedVideo
+        gianTheViet: AppController.isGianTheVietProject
         hoaHaState: AppController.hoaHaAutomationState
         onHoaHaToggled: AppController.toggleHoaHaAutomation()
+        onHoaHaStarted: AppController.runHoaHaAutomation()
         tools: [root.toolModel[0], root.toolModel[1], root.toolModel[2],
-            Object.assign({}, root.toolModel[3], {label: qsTr("Che phụ đề")}),
+            ...(AppController.isGianTheVietProject ? [] : [Object.assign({}, root.toolModel[3], {label: qsTr("Che phụ đề")})]),
             {label: qsTr("Watermark"), stageIndex: 7},
             Object.assign({}, root.toolModel[4], {stageIndex: 4}),
             Object.assign({}, root.toolModel[5], {stageIndex: 5})]

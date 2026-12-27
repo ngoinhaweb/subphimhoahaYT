@@ -10,6 +10,7 @@ Rectangle {
 
     signal newSingleProjectRequested
     signal newHoaHaProProjectRequested
+    signal newGianTheVietProjectRequested
     signal newHoaHaProjectRequested
     signal openExistingProjectRequested
     signal manualProjectRequested
@@ -291,6 +292,7 @@ Rectangle {
             openExistingProjectItem.implicitWidth,
             newHoaHaProjectItem.implicitWidth,
             newHoaHaProProjectItem.implicitWidth,
+            newGianTheVietProjectItem.implicitWidth,
             newManualProjectItem.implicitWidth,
             newBatchProjectItem.implicitWidth,
             newDownloadProjectItem.implicitWidth,
@@ -321,6 +323,12 @@ Rectangle {
             id: newHoaHaProProjectItem
             text: qsTr("Sub phim Hoa Hạ Pro")
             onTriggered: root.newHoaHaProProjectRequested()
+        }
+
+        AppMenuItem {
+            id: newGianTheVietProjectItem
+            text: qsTr("Sub Giản thể Việt")
+            onTriggered: root.newGianTheVietProjectRequested()
         }
 
         AppMenuItem {

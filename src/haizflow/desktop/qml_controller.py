@@ -3842,6 +3842,11 @@ class HaizFlowController(QObject):
         from haizflow.services.huaha_automation import is_pro
         return is_pro(self._selected_project_key)
 
+    @Property(bool, notify=projectSetupChanged)
+    def isGianTheVietProject(self):
+        from haizflow.services.huaha_automation import is_gian_the_viet
+        return is_gian_the_viet(self._selected_project_key)
+
     @Property(str, notify=selectedVideoChanged)
     def hoaHaAutomationState(self):
         video = self._selected_video()
@@ -4161,7 +4166,7 @@ class HaizFlowController(QObject):
 
     @Slot(str, str, str, result=bool)
     def prepareProject(self, project_name, project_directory, project_type):
-        if project_type in ("huaha", "huaha-pro"):
+        if project_type in ("huaha", "huaha-pro", "gian-the-viet"):
             from haizflow.services import huaha_automation, project_store
             try:
                 source, subtitles = huaha_automation.discover(project_directory)
@@ -4173,7 +4178,8 @@ class HaizFlowController(QObject):
                 return False
             try:
                 project = project_store.get_project(self._selected_project_key)
-                huaha_automation.mark_project(project, source, subtitles, pro=project_type == "huaha-pro")
+                huaha_automation.mark_project(project, source, subtitles, pro=project_type == "huaha-pro",
+                                              gian_the_viet=project_type == "gian-the-viet")
                 self.projectSetupChanged.emit()
             except (OSError, ValueError, TypeError) as exc:
                 self.appAlertRequested.emit("Dự án Hoa Hạ", str(exc), "warning")

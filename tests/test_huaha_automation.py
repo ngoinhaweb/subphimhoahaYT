@@ -73,7 +73,7 @@ def test_masks_never_extend_into_frames_without_matching_subtitle(tmp_path, monk
     assert [(m["start_frame"], m["end_frame"]) for m in masks] == [(0, 1), (2, 4)]
 
 
-@pytest.mark.parametrize("variant", ["autovn", "pro"])
+@pytest.mark.parametrize("variant", ["autovn", "pro", "gian-the-viet"])
 def test_workflow_orders_audio_and_exports(tmp_path, monkeypatch, variant):
     from haizflow.services import huaha_automation as workflow, video_store, subtitle_import, editor_documents
     from haizflow.pipeline import manual_tools, huaha_masks, process_registry
@@ -105,7 +105,10 @@ def test_workflow_orders_audio_and_exports(tmp_path, monkeypatch, variant):
     monkeypatch.setattr(workflow, "add_separated_bed", lambda _: calls.append("bed"))
     monkeypatch.setattr(workflow, "configure_pro_audio", lambda *_: calls.append("pro-audio"))
     workflow.run("v")
-    expected = (["masks", "separation", "pro-audio", "voice", "audio", "export"] if variant == "pro"
-                else ["masks", "separation", "voice", "bed", "audio", "export"])
+    expected = {
+        "pro": ["masks", "separation", "pro-audio", "voice", "audio", "export"],
+        "autovn": ["masks", "separation", "voice", "bed", "audio", "export"],
+        "gian-the-viet": ["separation", "pro-audio", "voice", "audio", "export"],
+    }[variant]
     assert calls == expected
     assert (tmp_path / "film-HoaHa.mp4").read_bytes() == b"video"
