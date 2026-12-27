@@ -6,6 +6,7 @@ import "."
 
 StackLayout {
     id: root
+    readonly property var removalPage: removalLoader.item
 
     required property string currentRoute
     readonly property SettingsWorkspace settingsWorkspace: settingsLoader.status === Loader.Ready

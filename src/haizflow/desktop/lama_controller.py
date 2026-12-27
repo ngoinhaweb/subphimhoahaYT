@@ -83,6 +83,8 @@ class _WorkspaceWorker(QObject):
                 except Exception as exc:
                     detection_error = "Không nhận diện được phụ đề. Kiểm tra gói tài nguyên. " + str(exc)
             if processed:
+                from PIL import Image
+                Image.fromarray(frame).save(target + ".source.png", "PNG")
                 from haizflow.core.paths import models_dir
                 from haizflow.services.resource_packs import ResourcePackManager
                 from haizflow.pipeline.lama_removal import LamaInpainter, region_box
@@ -90,7 +92,7 @@ class _WorkspaceWorker(QObject):
                 ResourcePackManager().verify_installed("model-lama-inpainting")
                 height, width = frame.shape[:2]
                 found = detect_region(frame) if mode == "sub" or protect else None
-                protected = region_box(found, width, height) if found and protect and mode == "watermark" else None
+                protected = region_box(found, width, height) if found and protect and mode in ("watermark", "logo") else None
                 boxes = ([region_box(found, width, height)] if found else []) if mode == "sub" else [
                     item["box"] for item in normalize_regions(regions, width, height, 1e12)
                     if item["start"] <= seconds < item["end"]]
@@ -194,7 +196,9 @@ class LamaController(QObject):
         if result["kind"] == "preview":
             from PySide6.QtCore import QUrl
             url = QUrl.fromLocalFile(result["path"]).toString()
-            if result["processed"]: self._preview_url = url
+            if result["processed"]:
+                self._original_url = QUrl.fromLocalFile(result["path"] + ".source.png").toString()
+                self._preview_url = url
             else:
                 self._original_url = url
                 self._detected_boxes = result.get("detected", [])
@@ -296,6 +300,8 @@ class LamaController(QObject):
             if not candidate.exists(): return str(candidate)
         return ""
 
+    renderComplete = Signal(str, str)
+
     @Slot(result=bool)
     def ready(self):
         from haizflow.services.resource_packs import ResourcePackManager
@@ -314,6 +320,7 @@ class LamaController(QObject):
             return False
         self._stop.clear(); self._pause.clear()
         self._busy, self._paused, self._percent, self._message = True, False, 0, "Đang xử lý"
+        self._render_paths = (source, destination)
         self._activity = "render"
         self._thread = QThread(self)
         self._worker = _Worker((source,destination,mode,list(region)), self._stop, self._pause, protect)
@@ -337,6 +344,9 @@ class LamaController(QObject):
     def _finish(self, message, ok):
         self._message = message
         if ok: self._percent = 100
+        if ok and self._activity == "render":
+            from PySide6.QtCore import QUrl
+            self.renderComplete.emit(*(QUrl.fromLocalFile(p).toString() for p in self._render_paths))
         self.changed.emit()
 
     @Slot()

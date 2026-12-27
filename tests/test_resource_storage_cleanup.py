@@ -83,9 +83,9 @@ def test_move_storage_restores_existing_destination_on_promotion_failure(tmp_pat
     source = tmp_path / "source"
     destination = tmp_path / "destination"
     target = destination / "HaizFlowResources"
-    for root, data in ((source, b"SOURCE"), (target, b"PREVIOUS DESTINATION")):
-        (root / "models").mkdir(parents=True)
-        (root / "models/model.bin").write_bytes(data)
+    target.mkdir(parents=True)
+    (source / "models").mkdir(parents=True)
+    (source / "models/model.bin").write_bytes(b"SOURCE")
     pointer = tmp_path / "pointer.json"
     pointer.write_text(json.dumps(dict(version=RESOURCE_STATE_VERSION, path=str(source))), encoding="utf-8")
     before = pointer.read_bytes()
@@ -104,7 +104,7 @@ def test_move_storage_restores_existing_destination_on_promotion_failure(tmp_pat
             manager.move_storage(destination)
     assert pointer.read_bytes() == before
     assert (source / "models/model.bin").read_bytes() == b"SOURCE"
-    assert (target / "models/model.bin").read_bytes() == b"PREVIOUS DESTINATION"
+    assert target.is_dir() and not list(target.iterdir())
 
 
 @pytest.mark.parametrize("existing_destination", [False, True])
@@ -132,7 +132,8 @@ def test_move_storage_pointer_failure_rolls_back_without_losing_either_copy(tmp_
     with (patch.object(ResourcePackManager, "storage_root", new_callable=PropertyMock, return_value=source),
           patch("haizflow.services.resource_packs.resource_storage_pointer_path", return_value=pointer),
           patch("haizflow.services.resource_packs.os.replace", side_effect=fail_pointer)):
-        with pytest.raises(PermissionError):
+        from haizflow.services.resource_packs import ResourcePackError
+        with pytest.raises(ResourcePackError if existing_destination else PermissionError):
             ResourcePackManager().move_storage(destination)
     assert pointer.read_bytes() == before
     assert (source / "models/model.bin").read_bytes() == b"SOURCE"

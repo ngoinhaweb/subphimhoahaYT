@@ -212,7 +212,7 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
                 found = detect_region(frame)
                 if found: boxes.append(region_box(found, width, height))
             else:
-                if mode == "watermark" and protect_subtitles:
+                if mode in ("watermark", "logo") and protect_subtitles:
                     found = detect_region(frame)
                     protected = region_box(found, width, height) if found else None
                 seconds = index / float(rate)

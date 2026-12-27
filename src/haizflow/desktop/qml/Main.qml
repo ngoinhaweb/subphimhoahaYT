@@ -616,8 +616,13 @@ ApplicationWindow {
                 Layout.preferredWidth: root.compactNavigation ? Theme.navigationCompact : Theme.navigationExpanded
                 Layout.fillHeight: true
                 compact: root.compactNavigation
-                currentSection: root.navigationSection()
+                removing: root.currentRoute === root.routeRemoval
+                currentSection: removing ? "clean" + (routeHost.removalPage ? routeHost.removalPage.tab : 0) : root.navigationSection()
                 onSectionRequested: function (section) {
+                    if (section.startsWith("clean")) {
+                        if (routeHost.removalPage) routeHost.removalPage.setTab(Number(section.slice(5)))
+                        return
+                    }
                     if (section === "single")
                         root.navigate(root.routeSingleProjects);
                     else if (section === "manual")

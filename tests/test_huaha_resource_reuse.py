@@ -59,3 +59,18 @@ def test_original_indices_and_millisecond_times_survive_export(tmp_path, monkeyp
     content = output.read_text(encoding="utf-8")
     assert "7\n00:00:01,001 --> 00:00:01,050" in content
     assert "42\n00:00:02,123 --> 00:00:03,456" in content
+
+
+def test_new_portables_share_store_and_recover_nested_pointer(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    shared = tmp_path / "builds" / "HaizFlowResources"
+    nested = shared / shared.name
+    for store in (shared, nested):
+        (store / "models").mkdir(parents=True)
+        (store / "models/.haizflow-ocr-integrity.json").touch()
+    (shared / "models/.haizflow-lama-integrity.json").touch()
+    first = tmp_path / "builds/a/HaizFlowCore"
+    assert locations.discover_resource_store(first, nested) == shared
+    locations.remember_location(shared)
+    second = tmp_path / "other/b/HaizFlowCore"
+    assert locations.discover_resource_store(second, second / "runtime") == shared

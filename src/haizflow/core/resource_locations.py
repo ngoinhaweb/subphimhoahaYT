@@ -93,6 +93,8 @@ def discover_resource_store(core, default):
     """Search registered stores and nearby HaizFlow portable builds only."""
     core, default = Path(core), Path(default)
     candidates = [default]
+    for parent in (core, *list(core.parents)[:4]):
+        candidates.append(parent / "HaizFlowResources")
     registry = registry_path()
     if registry:
         try:
@@ -110,5 +112,8 @@ def discover_resource_store(core, default):
             candidates.append(parent / "HaizFlowCore" / "runtime")
         except OSError:
             continue
+    for path in tuple(candidates):
+        if path.name.lower() == path.parent.name.lower() == "haizflowresources":
+            candidates.append(path.parent)
     # Prefer the current store in a tie. Integrity is checked by the pack manager.
     return max(dict.fromkeys(candidates), key=resource_score)

@@ -7,6 +7,7 @@ import "."
 
 Rectangle {
     id: root
+    property bool removing: false
 
     property bool compact: false
     property string currentSection: "home"
@@ -66,7 +67,13 @@ Rectangle {
         }
 
         Repeater {
-            model: [
+            model: root.removing ? [
+                { key: "clean0", label: "Xóa sub Hoa Hạ", icon: "edit" },
+                { key: "clean1", label: "Xóa logo", icon: "projects" },
+                { key: "clean2", label: "Xóa Watermark", icon: "share" },
+                { key: "clean3", label: "Trích xuất MP3", icon: "download" },
+                { key: "home", label: "Về trang chủ", icon: "home" }
+            ] : [
                 { key: "home", label: qsTr("Trang chủ"), icon: "home" },
                 { key: "single", label: qsTr("Tự động"), icon: "play" },
                 { key: "manual", label: qsTr("Thủ công"), icon: "edit" },

@@ -1,3 +1,4 @@
+import QtMultimedia
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -13,7 +14,36 @@ Item {
     property var regions: []
     property int selected: -1
     property bool processed: false
-    property real split: 0.5
+
+    readonly property var titles: ["Xóa sub Hoa Hạ", "Xóa logo", "Xóa Watermark", "Trích xuất MP3"]
+    property bool playback: false
+    property int focusPane: 0
+    property int panelWidth: 330
+    function stopVideos() {
+        original.stop(); cleaned.stop()
+        original.source = ""; cleaned.source = ""
+        playback = false; focusPane = 0
+    }
+    onVisibleChanged: if (!visible && playback) { original.pause(); cleaned.pause() }
+    MediaPlayer {
+        id: original
+        videoOutput: leftVideo
+        audioOutput: AudioOutput { muted: true }
+        onPositionChanged: if (root.playback && !seek.pressed) root.seconds = position / 1000
+        onMediaStatusChanged: if (mediaStatus === MediaPlayer.EndOfMedia) cleaned.stop()
+    }
+    MediaPlayer { id: cleaned; videoOutput: rightVideo; audioOutput: AudioOutput {} }
+    Timer {
+        interval: 350; repeat: true; running: original.playing
+        onTriggered: if (Math.abs(original.position - cleaned.position) > 120) cleaned.position = original.position
+    }
+    Connections {
+        target: root.lama
+        function onRenderComplete(a,b) {
+            root.seconds = 0; root.processed = true; root.playback = true
+            original.source = a; cleaned.source = b
+        }
+    }
     property bool protect: true
     property real seconds: 0
     property var audioPaths: []
@@ -26,6 +56,8 @@ Item {
 
     function setTab(i) {
         if (lama.busy || tab === i) return
+        if (playback) seconds = original.position / 1000
+        stopVideos()
         let saved = savedRegions.slice(), times = savedSeconds.slice()
         if (tab < 3) { saved[tab] = regions.slice(); times[tab] = seconds }
         savedRegions = saved; savedSeconds = times
@@ -34,7 +66,10 @@ Item {
         selected = regions.length ? 0 : -1; processed = false
         lama.clearSuggestions()
         pendingStage = i > 0 && i < 3 && !!sourcePath ? "preview" : ""
-        if (i < 3 && sourcePath) refresh(false)
+        if (i < 3 && sourcePath) {
+            outputPath = lama.defaultOutput(sourcePath)
+            refresh(false)
+        }
     }
     function addRegion(box) {
         let next = regions.slice()
@@ -56,10 +91,11 @@ Item {
     function refresh(result) {
         if (!sourcePath || tab >= 3 || lama.busy) return
         processed = result
-        lama.preview(sourcePath, seconds, modes[tab], regions, tab === 2 && protect, result)
+        lama.preview(sourcePath, seconds, modes[tab], regions, tab > 0 && protect, result)
     }
     function acceptVideo(path) {
         if (lama.busy || !path || !lama.loadSource(path)) return
+        stopVideos()
         sourcePath = path; seconds = 0; outputPath = lama.defaultOutput(path)
         regions = []; selected = -1; processed = false; lama.clearSuggestions()
         savedRegions = [[], [], []]; savedSeconds = [0, 0, 0]
@@ -119,20 +155,22 @@ Item {
 
         PageHeader {
             Layout.fillWidth: true
-            title: qsTr("Xóa sub")
-            subtitle: qsTr("Xóa phụ đề, logo và watermark bằng AI cục bộ")
+            title: root.titles[root.tab]
+            subtitle: root.tab === 3 ? "Âm thanh được lưu cạnh video gốc" : qsTr("Xóa phụ đề, logo và watermark bằng AI cục bộ")
             StudioButton {
                 text: qsTr("Gói tài nguyên")
                 enabled: !lama.busy
                 onClicked: root.packagesRequested()
             }
         }
-    AppTabBar {
+    RowLayout {
         Layout.fillWidth: true
-        currentIndex: root.tab
-        tabs: [qsTr("Xóa sub Hoa Hạ"), qsTr("Xóa logo"), qsTr("Xóa watermark"), qsTr("Trích xuất MP3")]
-        onActivated: function(index) { root.setTab(index) }
-    }
+        Layout.fillHeight: true
+        visible: root.tab !== 3
+        spacing: Theme.space12
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
     RowLayout {
         Layout.fillWidth: true
         visible: root.tab !== 3
@@ -148,22 +186,11 @@ Item {
             onClicked: { const p = lama.chooseInput(); if (p) root.acceptVideo(p) }
         }
     }
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.preferredHeight: 34
-        visible: root.tab !== 3
-        color: Theme.surfaceMuted
-        Text { anchors.centerIn: parent; text: qsTr("Thả video vào đây"); color: Theme.textMuted }
-        DropArea { anchors.fill: parent; onDropped: function(drop) { root.acceptDrop(drop) } }
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        visible: root.tab !== 3
-        spacing: Theme.space12
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 8
             Rectangle {
                 id: stage
                 Layout.fillWidth: true
@@ -173,51 +200,21 @@ Item {
                 clip: true
                 Image {
                     id: frameImage
+                    visible: !root.playback
                     anchors.fill: parent
                     source: lama.originalUrl
                     fillMode: Image.PreserveAspectFit
                     cache: false
                     asynchronous: true
                 }
-                Item {
-                    x: stage.width * root.split
-                    width: stage.width * (1 - root.split)
-                    height: stage.height
-                    clip: true
-                    visible: root.processed && !!lama.previewUrl
-                    Image {
-                        x: -stage.width * root.split
-                        width: stage.width; height: stage.height
-                        source: lama.previewUrl
-                        fillMode: Image.PreserveAspectFit
-                        cache: false
-                    }
-                }
-                Item {
-                    x: stage.width * root.split
-                    height: stage.height
-                    width: 2
-                    visible: root.processed && !!lama.previewUrl
-                    Rectangle { anchors.fill: parent; color: "white" }
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 32; height: 32; radius: 16
-                        color: "white"
-                        Text { anchors.centerIn: parent; text: "‹ ›"; color: "#202020"; font.bold: true }
-                    }
-                    MouseArea {
-                        x: -16; width: 34; height: parent.height
-                        cursorShape: Qt.SizeHorCursor
-                        onPositionChanged: function(mouse) {
-                            if (!pressed) return
-                            const point = mapToItem(stage, mouse.x, mouse.y)
-                            root.split = Math.max(0, Math.min(1, point.x / stage.width))
-                        }
-                    }
-                }
+
+                visible: root.focusPane !== 2
+                Layout.preferredWidth: 1
+                DropArea { anchors.fill: parent; onDropped: function(drop) { root.acceptDrop(drop) } }
+                VideoOutput { id: leftVideo; anchors.fill: parent; visible: root.playback }
                 Text {
                     anchors.centerIn: parent
-                    visible: frameImage.status !== Image.Ready
+                    visible: !root.playback && frameImage.status !== Image.Ready
                     text: qsTr("Chọn video để xem trước")
                     color: Theme.textMuted
                 }
@@ -235,21 +232,13 @@ Item {
                             width: parent.width * modelData[2] / 100
                             height: parent.height * modelData[3] / 100
                             color: "#22e8a75d"
-                            border.color: "#ffbd72"
+                            border.color: "#63adff"
+                            Label { y: -22; text: "Phụ đề"; color: "#83c2ff"; background: Rectangle {color: "#bf111111"} }
                             border.width: 2
                         }
                     }
                 }
-                Text {
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.margins: 10
-                    visible: root.processed && !!lama.previewUrl
-                    text: qsTr("Nguồn") + "  ·  " + qsTr("Kéo vạch để so sánh")
-                    color: "white"
-                    style: Text.Outline
-                    styleColor: "black"
-                }
+                Label { x: 10; y: 10; text: "Nguồn"; color: "white"; padding: 6; background: Rectangle { color: "#bb101010"; radius: 4 } }
                 Item {
                     id: canvas
                     x: (stage.width - frameImage.paintedWidth) / 2
@@ -293,8 +282,8 @@ Item {
                         y: Math.min(drawArea.origin.y, drawArea.endpoint.y)
                         width: Math.abs(drawArea.endpoint.x - drawArea.origin.x)
                         height: Math.abs(drawArea.endpoint.y - drawArea.origin.y)
-                        color: "#33e8a75d"
-                        border.color: "#ffbd72"
+                        radius: 4
+                        border.color: "#63adff"
                         border.width: 2
                     }
                     Repeater {
@@ -308,8 +297,15 @@ Item {
                             y: canvas.height * shownBox[1] / 100
                             width: canvas.width * shownBox[2] / 100
                             height: canvas.height * shownBox[3] / 100
-                            color: "#33e8a75d"
-                            border.color: index === root.selected ? "#ffbd72" : "#81d4c1"
+                            radius: 4
+                            color: root.tab === 1 ? "#2554daba" : "#25ed728b"
+                            Label {
+                                y: parent.y > 24 ? -23 : 0
+                                text: (root.tab === 1 ? "Logo " : "Watermark ") + (index+1)
+                                color: "white"; padding: 3
+                                background: Rectangle { radius: 3; color: "#bf111111" }
+                            }
+                            border.color: index === root.selected ? "#ffbd72" : (root.tab === 1 ? "#81d4c1" : "#ef7895")
                             border.width: 2
                             MouseArea {
                                 anchors.fill: parent
@@ -360,24 +356,32 @@ Item {
                     }
                 }
             }
+
+            Rectangle {
+                Layout.fillWidth: true; Layout.fillHeight: true; Layout.preferredWidth: 1
+                color: "#101010"; clip: true
+                visible: root.processed && root.focusPane !== 1
+                Image { anchors.fill: parent; source: lama.previewUrl; visible: !root.playback; fillMode: Image.PreserveAspectFit; cache: false }
+                VideoOutput { id: rightVideo; anchors.fill: parent; visible: root.playback }
+                Label { x: 10; y: 10; text: "Kết quả"; color: "white"; padding: 6; background: Rectangle { color: "#bb101010"; radius: 4 } }
+            }
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Text { text: root.seconds.toFixed(1) + " s"; color: Theme.textMuted }
                 Slider {
+                    id: seek
                     Layout.fillWidth: true
                     from: 0; to: Math.max(0.01, lama.duration - 0.05)
                     value: root.seconds
                     enabled: !!root.sourcePath && !lama.busy
                     onMoved: root.seconds = value
-                    onPressedChanged: if (!pressed && root.sourcePath && !lama.busy) root.refresh(false)
+
+                    onPressedChanged: if (!pressed && root.sourcePath && !lama.busy) {
+                        if (root.playback) { original.position = value*1000; cleaned.position = value*1000 }
+                        else root.refresh(root.processed)
+                    }
                 }
-            }
-            Slider {
-                Layout.fillWidth: true
-                visible: root.processed
-                from: 0; to: 1
-                value: root.split
-                onMoved: root.split = value
             }
             Rectangle {
                 Layout.fillWidth: true
@@ -404,13 +408,44 @@ Item {
                 }
             }
             RowLayout {
-                StudioButton { text: qsTr("Nguồn"); enabled: !lama.busy && !!root.sourcePath; onClicked: root.refresh(false) }
-                StudioButton { text: qsTr("So sánh kết quả"); enabled: !lama.busy && !!root.sourcePath; onClicked: root.refresh(true) }
+
+                StudioButton {
+                    visible: root.playback
+                    text: original.playing ? "Dừng" : "Phát"
+                    onClicked: {
+                        if (original.playing) { original.pause(); cleaned.pause() }
+                        else { cleaned.position = original.position; original.play(); cleaned.play() }
+                    }
+                }
+                StudioButton { text: "Nguồn"; enabled: !lama.busy && !!root.sourcePath; onClicked: root.focusPane = root.processed ? 1 : 0 }
+                StudioButton { text: "Kết quả"; visible: root.processed; onClicked: root.focusPane = 2 }
+                StudioButton { text: "So sánh"; enabled: !lama.busy && !!root.sourcePath; onClicked: { root.focusPane = 0; if (!root.playback) root.refresh(true) } }
+                StudioButton { text: "Chỉnh vùng"; visible: root.processed; enabled: !lama.busy; onClicked: { root.stopVideos(); root.refresh(false) } }
                 Item { Layout.fillWidth: true }
+            }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: root.tab !== 3
+        StudioField { Layout.fillWidth: true; text: root.outputPath; readOnly: true; placeholderText: qsTr("Video đầu ra") }
+        StudioButton {
+            text: qsTr("Lưu tại")
+            enabled: !!root.sourcePath && !lama.busy
+            onClicked: { const p=lama.chooseOutput(root.sourcePath); if(p) root.outputPath=p }
+        }
+    }
+
+        }
+        Rectangle {
+            Layout.preferredWidth: 5; Layout.fillHeight: true; color: handle.containsMouse ? "#e8a75d" : Theme.surfaceMuted
+            MouseArea {
+                id: handle; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.SplitHCursor
+                property real startX
+                onPressed: function(m) { startX = m.x }
+                onPositionChanged: function(m) { if (pressed) root.panelWidth = Math.max(275, Math.min(500,root.panelWidth + startX - m.x)) }
             }
         }
         Flickable {
-            Layout.preferredWidth: 320
+            Layout.preferredWidth: Math.min(root.panelWidth,root.width*0.4)
             Layout.fillHeight: true
             contentWidth: width
             contentHeight: controls.implicitHeight
@@ -506,7 +541,7 @@ Item {
                 onToggled: root.updateRegion({track:checked})
             }
             StudioCheckBox {
-                visible: root.tab === 2
+                visible: root.tab > 0
                 text: qsTr("Bảo vệ phụ đề gốc")
                 checked: root.protect
                 onToggled: root.protect = checked
@@ -522,24 +557,17 @@ Item {
             }
         }
     }
-    RowLayout {
-        Layout.fillWidth: true
-        visible: root.tab !== 3
-        StudioField { Layout.fillWidth: true; text: root.outputPath; readOnly: true; placeholderText: qsTr("Video đầu ra") }
-        StudioButton {
-            text: qsTr("Lưu tại")
-            enabled: !!root.sourcePath && !lama.busy
-            onClicked: { const p=lama.chooseOutput(root.sourcePath); if(p) root.outputPath=p }
-        }
-    }
     Rectangle {
         Layout.fillWidth: true
         Layout.fillHeight: true
         visible: root.tab === 3
         color: Theme.surfaceMuted
         border.color: Theme.outlineStrong
-        ColumnLayout {
-            anchors.centerIn: parent
+
+        RowLayout {
+            anchors.fill: parent; anchors.margins: 18
+            ColumnLayout {
+                Layout.fillWidth: true
             Text { text: qsTr("Thả một hoặc nhiều video MP4 để tự lưu MP3 cùng thư mục"); color: Theme.text }
             StudioButton {
                 Layout.alignment: Qt.AlignHCenter
@@ -547,13 +575,25 @@ Item {
                 enabled: !lama.busy
                 onClicked: { const paths=lama.chooseVideos(); if(paths.length) { root.audioPaths=paths; lama.extractAudio(paths) } }
             }
+
+            }
+            Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.outlineStrong }
+            ColumnLayout {
+                Layout.preferredWidth: 320
+                Text { text: "Tệp MP3 đã lưu"; color: Theme.text; font.bold: true }
+                ListView {
+                    Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                    model: lama.audioOutputs
+                    delegate: Text { width: ListView.view.width; text: modelData; color: Theme.textMuted; wrapMode: Text.WrapAnywhere; padding: 8 }
+                }
             StudioButton {
                 Layout.alignment: Qt.AlignHCenter
                 text: qsTr("Mở thư mục kết quả")
                 enabled: lama.audioOutputs.length > 0 && !lama.busy
                 onClicked: lama.openAudioFolder()
+
             }
-            Text { text: lama.audioOutputs.join("\n"); color: Theme.textMuted; wrapMode: Text.Wrap }
+            }
         }
         DropArea { anchors.fill: parent; onDropped: function(drop) { root.acceptDrop(drop) } }
     }
@@ -583,7 +623,7 @@ Item {
             variant: "primary"
             visible: root.tab !== 3
             enabled: !!root.sourcePath && !!root.outputPath && !lama.busy && (root.tab === 0 || root.regions.length > 0)
-            onClicked: lama.startProtected(root.sourcePath, root.outputPath, root.modes[root.tab], root.regions, root.tab === 2 && root.protect)
+            onClicked: { if (root.playback) root.outputPath = lama.defaultOutput(root.sourcePath); root.stopVideos(); lama.startProtected(root.sourcePath, root.outputPath, root.modes[root.tab], root.regions, root.tab > 0 && root.protect) }
         }
     }
     }

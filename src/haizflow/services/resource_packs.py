@@ -1471,17 +1471,19 @@ class ResourcePackManager:
         source = self.storage_root.resolve()
         if destination == source:
             return source
+        if destination.name.lower() == "haizflowresources":
+            destination = destination.parent
         target = destination / "HaizFlowResources"
         if target == source:
             return source
         if target.is_relative_to(source) or source.is_relative_to(target):
             raise ResourcePackError("Hãy chọn một thư mục ngoài vị trí tài nguyên hiện tại.")
         no_links(target)
-        if target.is_dir() and any(target.iterdir()):
-            raise ResourcePackError("Thư mục đích đã có tài nguyên. Hãy chọn Dùng gói tài nguyên đã cài.")
         if target.exists() and (not target.is_dir() or any(
                 child.name not in {"models", "engines", "packages"} for child in target.iterdir())):
             raise ResourcePackError("Thư mục đích chứa dữ liệu khác. Hãy chọn vị trí trống.")
+        if target.is_dir() and any(target.iterdir()):
+            raise ResourcePackError("Thư mục đích đã có tài nguyên. Hãy chọn Dùng gói tài nguyên đã cài.")
         for root in (source, target):
             for name in ("models", "engines", "packages"):
                 no_links(root / name)
@@ -1558,6 +1560,7 @@ class ResourcePackManager:
                     {
                         "version": RESOURCE_STATE_VERSION,
                         "path": str(target),
+                        "cleanup_previous": str(source),
                     },
                     stream,
                     indent=2,

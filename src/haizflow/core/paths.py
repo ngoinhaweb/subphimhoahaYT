@@ -177,8 +177,13 @@ def resource_storage_dir() -> Path:
         payload = json.loads(resource_storage_pointer_path().read_text(encoding="utf-8"))
         candidate = Path(str(payload.get("path") or "")).expanduser()
         if candidate.is_absolute() and not str(candidate).startswith("\\\\"):
+            if is_frozen() and not runtime_overrides_allowed():
+                from haizflow.core.resource_locations import discover_resource_store, resource_score
+                nested = candidate.name.lower() == candidate.parent.name.lower() == "haizflowresources"
+                if nested or not resource_score(candidate):
+                    return discover_resource_store(install_root(), candidate.resolve())
             return candidate.resolve()
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    except (OSError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
         pass
     if is_frozen() and not runtime_overrides_allowed():
         from haizflow.core.resource_locations import discover_resource_store

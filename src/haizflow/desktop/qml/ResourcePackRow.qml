@@ -106,7 +106,7 @@ ColumnLayout {
                     : root.detail.length > 0 ? ErrorPresentation.summary(root.detail, qsTr("Đang chuẩn bị gói tài nguyên."))
                     : root.status === "bundled" ? ""
                     : root.blockedReason.length > 0 ? root.blockedReason
-                    : root.status === "installed" ? qsTr("Dung lượng %1").arg(root.installedSizeText)
+                    : root.status === "installed" ? qsTr("Sẵn sàng sử dụng · %1").arg(root.installedSizeText)
                     : root.downloadSizeText === "--" ? qsTr("Cài từ gói có sẵn")
                     : qsTr("Cần tải %1").arg(root.downloadSizeText)
                 color: root.status === "failed" || !root.hardwareCompatible
