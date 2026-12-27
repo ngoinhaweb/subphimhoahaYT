@@ -5,7 +5,9 @@ from haizflow.pipeline.huaha_lama_tracking import SubtitleRegionTracker
 from haizflow.pipeline.lama_removal import region_box
 
 
-def test_padded_selection_moves_without_growing():
+def test_padded_selection_moves_without_growing(monkeypatch):
+    from haizflow.pipeline import huaha_detector
+    monkeypatch.setattr(huaha_detector, "detect_region", lambda frame: None)
     rng = np.random.default_rng(42)
     frame = np.zeros((100, 160, 3), dtype=np.uint8)
     frame[60:76, 50:90] = rng.integers(0, 256, (16, 40, 3), dtype=np.uint8)

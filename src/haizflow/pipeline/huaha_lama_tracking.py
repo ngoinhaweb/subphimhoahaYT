@@ -5,13 +5,14 @@ class SubtitleRegionTracker:
     def __init__(self):
         self.template = None
         self.position = None
+        self.box = None
 
     def locate(self, frame, box):
         import numpy as np
         from PIL import Image, ImageFilter
 
         height, width = frame.shape[:2]
-        left, top, right, bottom = box
+        left, top, right, bottom = self.box or box
         box_width, box_height = right - left, bottom - top
         if box_width < 3 or box_height < 3:
             return None
@@ -27,6 +28,7 @@ class SubtitleRegionTracker:
                 return None
             self.template = template
             self.position = (left, top)
+            self.box = box
             return box
 
         x, y = self.position
@@ -46,9 +48,26 @@ class SubtitleRegionTracker:
             if best_position is not None:
                 x, y = best_position
         if best_score < .60 or best_position is None:
-            return None
+            return self._reacquire(frame, width, height)
         self.position = best_position
-        return (x, y, x + box_width, y + box_height)
+        self.box = (x, y, x + box_width, y + box_height)
+        return self.box
+
+    def _reacquire(self, frame, width, height):
+        from haizflow.pipeline.huaha_detector import detect_region, expand_subtitle_box
+        from haizflow.pipeline.lama_removal import region_box
+
+        found = detect_region(frame)
+        if not found:
+            return None
+        candidate = region_box(expand_subtitle_box(found, width, height), width, height)
+        left, top, right, bottom = self.box
+        x, y, r, b = candidate
+        if r < left - 24 or x > right + 24 or b < top - 24 or y > bottom + 24:
+            return None
+        self.template = None
+        self.box = None
+        return self.locate(frame, candidate)
 
 
 def tracked_subtitle_boxes(source, seconds, regions, width, height):
