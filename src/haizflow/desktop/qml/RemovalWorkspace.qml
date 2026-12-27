@@ -48,7 +48,8 @@ Item {
     property real seconds: 0
     property var audioPaths: []
     property string pendingStage: ""
-    readonly property var modes: ["sub", "logo", "watermark"]
+    property bool blurSelected: true
+    readonly property var modes: [blurSelected ? "sub-blur" : "sub", "logo", "watermark"]
     readonly property var currentBox: selected >= 0 && selected < regions.length ? regions[selected].box : [0,0,0,0]
     signal packagesRequested()
     property var savedRegions: [[], [], []]
@@ -509,8 +510,27 @@ Item {
                 width: parent.width
                 spacing: Theme.space8
             Text {
+                visible: root.tab === 0
+                text: qsTr("Cách xử lý"); color: Theme.text
+            }
+            RowLayout {
+                visible: root.tab === 0
+                StudioButton {
+                    text: qsTr("Làm mờ")
+                    variant: root.blurSelected ? "primary" : "secondary"
+                    enabled: !lama.busy
+                    onClicked: { root.blurSelected = true; root.stopVideos(); root.refresh(false) }
+                }
+                StudioButton {
+                    text: qsTr("Bằng LaMa")
+                    variant: !root.blurSelected ? "primary" : "secondary"
+                    enabled: !lama.busy
+                    onClicked: { root.blurSelected = false; root.stopVideos(); root.refresh(false) }
+                }
+            }
+            Text {
                 Layout.fillWidth: true
-                text: root.tab === 0 ? qsTr("Tự nhận diện phụ đề trong hình và tái tạo nền bằng LaMa.") : qsTr("Vùng gợi ý được thêm tự động. Hãy kiểm tra trước khi xóa.")
+                text: root.tab === 0 ? (root.blurSelected ? qsTr("Tự nhận diện và làm mờ phụ đề theo khung hình.") : qsTr("Tự nhận diện phụ đề trong hình và tái tạo nền bằng LaMa.")) : qsTr("Vùng gợi ý được thêm tự động. Hãy kiểm tra trước khi xóa.")
                 color: Theme.textMuted; wrapMode: Text.WordWrap
             }
             RowLayout {

@@ -1,0 +1,106 @@
+"""Subtitle-only blur processing. LaMa is not used by this module."""
+import json
+import os
+import subprocess
+import tempfile
+import time
+from fractions import Fraction
+from pathlib import Path
+
+from haizflow.utils.ffmpeg import _binary
+from haizflow.pipeline.huaha_detector import detect_region, expand_subtitle_box
+from haizflow.pipeline.huaha_masks import _frames
+
+
+def blur_frame(frame, box):
+    from PIL import Image, ImageFilter
+    import numpy as np
+    if not box:
+        return frame
+    h, w = frame.shape[:2]
+    x, y, bw, bh = expand_subtitle_box(box, w, h, 4)
+    l, t = max(0, int(x*w/100)), max(0, int(y*h/100))
+    r, b = min(w, round((x+bw)*w/100)), min(h, round((y+bh)*h/100))
+    if r <= l or b <= t:
+        return frame
+    result = frame.copy()
+    crop = Image.fromarray(frame[t:b, l:r])
+    result[t:b, l:r] = np.asarray(crop.filter(ImageFilter.GaussianBlur(radius=20)))
+    return result
+
+
+class SubtitleBlur:
+    """Reuse detection only for identical subtitle-band pixels."""
+    def __init__(self):
+        self.previous = None
+        self.box = None
+
+    def apply(self, frame):
+        import numpy as np
+        band = frame[frame.shape[0]//2:]
+        if self.previous is None or not np.array_equal(band, self.previous):
+            self.box = detect_region(frame)
+            self.previous = band.copy()
+        return blur_frame(frame, self.box)
+
+
+def render_blur(source, destination, regions=None, progress=lambda *a: None, stop=None, pause=None):
+    source, destination = Path(source).resolve(), Path(destination).resolve()
+    if source == destination or destination.exists():
+        raise ValueError("Hãy chọn tệp đầu ra mới để giữ nguyên video gốc.")
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    data = json.loads(subprocess.check_output([_binary("ffprobe"), "-v", "error",
+        "-show_streams", "-show_format", "-of", "json", str(source)], creationflags=flags))
+    stream = next(s for s in data["streams"] if s["codec_type"] == "video")
+    w, h = int(stream["width"]), int(stream["height"])
+    rate = Fraction(stream["avg_frame_rate"])
+    duration = float(data["format"].get("duration") or 0)
+    if rate <= 0 or duration <= 0:
+        raise ValueError("Không xác định được thời lượng hoặc tốc độ video.")
+    fd, tmp = tempfile.mkstemp(prefix=".blur-", suffix=".mp4", dir=destination.parent)
+    os.close(fd)
+    proc = None
+    try:
+        cmd = [_binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-f", "rawvideo",
+               "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(rate), "-i", "pipe:0",
+               "-i", str(source), "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+               "-c:a", "aac", "-movflags", "+faststart", tmp]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
+        blur = SubtitleBlur()
+        from haizflow.pipeline.cleanframe_regions import normalize_regions, LocalTracker
+        selected = normalize_regions(regions or [], w, h, duration)
+        trackers = [LocalTracker() if r["track"] else None for r in selected]
+        last = 0
+        for index, frame in enumerate(_frames(source, w, h, rate)):
+            if stop and stop.is_set(): raise InterruptedError()
+            while pause and pause.is_set():
+                if stop and stop.is_set(): raise InterruptedError()
+                time.sleep(.1)
+            output = frame
+            if selected:
+                seconds = index / float(rate)
+                for item, tracker in zip(selected, trackers):
+                    if item["start"] <= seconds < item["end"]:
+                        box = tracker.locate(frame, item["box"]) if tracker else item["box"]
+                        if box:
+                            x,y,r,b = box
+                            output = blur_frame(output, (100*x/w,100*y/h,100*(r-x)/w,100*(b-y)/h))
+            else:
+                output = blur.apply(frame)
+            proc.stdin.write(output.tobytes())
+            now = time.monotonic()
+            if now-last > .3:
+                progress(index, min(99, int(index / float(rate) / duration * 100)))
+                last = now
+        proc.stdin.close()
+        if proc.wait(): raise RuntimeError("FFmpeg không thể xuất video.")
+        if stop and stop.is_set(): raise InterruptedError()
+        if destination.exists(): raise FileExistsError(str(destination))
+        os.rename(tmp, destination)
+        progress(0, 100)
+    finally:
+        if proc and proc.poll() is None:
+            proc.terminate()
+            proc.wait()
+        Path(tmp).unlink(missing_ok=True)

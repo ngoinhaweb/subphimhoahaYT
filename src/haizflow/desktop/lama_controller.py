@@ -19,6 +19,11 @@ class _Worker(QObject):
     @Slot()
     def run(self):
         try:
+            if self.args[2] == "sub-blur":
+                from haizflow.pipeline.huaha_blur import render_blur
+                render_blur(self.args[0], self.args[1], self.args[3], self.progress.emit, self.stop, self.pause)
+                self.finished.emit("Đã xuất video.", True)
+                return
             from haizflow.core.paths import models_dir
             from haizflow.services.resource_packs import ResourcePackManager
             from haizflow.pipeline.lama_removal import remove_video
@@ -73,6 +78,9 @@ class _WorkspaceWorker(QObject):
                                    (" Lỗi: " + "; ".join(errors) if errors else ""), not errors)
                 return
             source, seconds, mode, regions, protect, processed, target = self.args
+            blur_only = mode == "sub-blur"
+            if blur_only:
+                mode = "sub"
             frame = read_frame(source, seconds)
             detected, detection_error = [], ""
             if mode == "sub" and not processed and not regions:
@@ -92,7 +100,8 @@ class _WorkspaceWorker(QObject):
                 from haizflow.services.resource_packs import ResourcePackManager
                 from haizflow.pipeline.lama_removal import LamaInpainter, region_box
                 from haizflow.pipeline.huaha_detector import detect_region
-                ResourcePackManager().verify_installed("model-lama-inpainting")
+                if not blur_only:
+                    ResourcePackManager().verify_installed("model-lama-inpainting")
                 height, width = frame.shape[:2]
                 found = detect_region(frame) if (mode == "sub" and not regions) or protect else None
                 if found and mode == "sub":
@@ -102,8 +111,14 @@ class _WorkspaceWorker(QObject):
                 boxes = ([region_box(found, width, height)] if found else []) if mode == "sub" and not regions else [
                     item["box"] for item in normalize_regions(regions, width, height, 1e12)
                     if item["start"] <= seconds < item["end"]]
-                inpainter = LamaInpainter(models_dir() / "lama/lama_fp32.onnx")
-                for box in boxes: frame = inpainter.apply(frame, box, protected)
+                if blur_only:
+                    from haizflow.pipeline.huaha_blur import blur_frame
+                    for box in boxes:
+                        x,y,r,b = box
+                        frame = blur_frame(frame, (100*x/width,100*y/height,100*(r-x)/width,100*(b-y)/height))
+                else:
+                    inpainter = LamaInpainter(models_dir() / "lama/lama_fp32.onnx")
+                    for box in boxes: frame = inpainter.apply(frame, box, protected)
             from PIL import Image
             Image.fromarray(frame).save(target, "PNG")
             self.result.emit({"kind": "preview", "path": target, "processed": processed, "detected": detected})
@@ -327,7 +342,7 @@ class LamaController(QObject):
     @Slot(str, str, str, "QVariantList", bool, result=bool)
     def startProtected(self, source, destination, mode, region, protect):
         if self._busy or not source or not destination: return False
-        if not self.ready():
+        if mode != "sub-blur" and not self.ready():
             self._message = "Hãy cài LaMa trong Cài đặt → Gói tài nguyên."
             self.changed.emit()
             return False
