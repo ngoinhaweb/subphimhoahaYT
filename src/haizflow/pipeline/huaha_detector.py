@@ -110,13 +110,3 @@ def expand_subtitle_box(box, width, height, padding=4):
     right = min(width, (x+w) * width / 100 + padding)
     bottom = min(height, (y+h) * height / 100 + padding)
     return (100*left/width, 100*top/height, 100*(right-left)/width, 100*(bottom-top)/height)
-
-
-def expand_subtitle_box(box, width, height, padding=4):
-    """Expand normalized coordinates by source pixels, clipped to the frame."""
-    x, y, w, h = box
-    left = max(0, x * width / 100 - padding)
-    top = max(0, y * height / 100 - padding)
-    right = min(width, (x+w) * width / 100 + padding)
-    bottom = min(height, (y+h) * height / 100 + padding)
-    return (100*left/width, 100*top/height, 100*(right-left)/width, 100*(bottom-top)/height)

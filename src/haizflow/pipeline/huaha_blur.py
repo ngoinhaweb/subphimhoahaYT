@@ -30,18 +30,13 @@ def blur_frame(frame, box):
 
 
 class SubtitleBlur:
-    """Reuse detection only for identical subtitle-band pixels."""
+    """Blur-only detection with local contrast proposals and OCR confirmation."""
     def __init__(self):
-        self.previous = None
-        self.box = None
+        from haizflow.pipeline.blur_detector import BlurDetector
+        self.detector = BlurDetector(detect_region)
 
     def apply(self, frame):
-        import numpy as np
-        band = frame[frame.shape[0]//2:]
-        if self.previous is None or not np.array_equal(band, self.previous):
-            self.box = detect_region(frame)
-            self.previous = band.copy()
-        return blur_frame(frame, self.box)
+        return blur_frame(frame, self.detector.detect(frame))
 
 
 def render_blur(source, destination, regions=None, progress=lambda *a: None, stop=None, pause=None):

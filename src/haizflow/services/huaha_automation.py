@@ -73,7 +73,7 @@ def preset(config):
 
 def run(video_id, on_subtitle_published=None):
     from haizflow.pipeline import manual_tools
-    from haizflow.services import video_store, subtitle_import
+    from haizflow.services import video_store
     from haizflow.utils.ffmpeg import _binary
     from haizflow.pipeline.process_registry import check_cancellation
 
@@ -157,7 +157,7 @@ def run(video_id, on_subtitle_published=None):
 
 def publish_mask_layer(video_id, path):
     """Expose the generated per-frame masks in the editable project timeline."""
-    from haizflow.services import editor_documents, ocr_layers, video_store
+    from haizflow.services import editor_documents, video_store
 
     video = video_store.get_video(video_id)
     if not video or not project_settings(video.project_key):

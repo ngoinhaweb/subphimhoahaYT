@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import tempfile
-import threading
 import time
 
 from haizflow.utils.ffmpeg import _binary
@@ -201,7 +200,7 @@ def remove_video(source, destination, mode, region, model_path, progress=lambda 
                "-c:a", "aac", "-movflags", "+faststart", tmp]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        previous, last_time = None, 0
+        _previous, last_time = None, 0
         for index, frame in enumerate(_frames(source, width, height, rate)):
             if stop and stop.is_set(): raise InterruptedError("Đã hủy xử lý.")
             while pause and pause.is_set():

@@ -117,7 +117,6 @@ def _clock(seconds):
 
 
 def prepare_masks(video_id):
-    import numpy as np
     from haizflow.pipeline.manual_tools import _video_input
     from haizflow.pipeline.huaha_detector import detect_region
     from haizflow.pipeline.process_registry import check_cancellation
