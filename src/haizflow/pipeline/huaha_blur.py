@@ -39,7 +39,7 @@ class SubtitleBlur:
         return blur_frame(frame, self.detector.detect(frame))
 
 
-def render_blur(source, destination, regions=None, progress=lambda *a: None, stop=None, pause=None, gaussian=None):
+def render_blur(source, destination, regions=None, progress=lambda *a: None, stop=None, pause=None, gaussian=None, statistics=None):
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if source == destination or destination.exists():
         raise ValueError("Hãy chọn tệp đầu ra mới để giữ nguyên video gốc.")
@@ -64,7 +64,8 @@ def render_blur(source, destination, regions=None, progress=lambda *a: None, sto
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
         blur = SubtitleBlur()
         from haizflow.pipeline.cleanframe_regions import normalize_regions, LocalTracker
-        selected = normalize_regions(regions or [], w, h, duration)
+        automatic = gaussian is not None and regions and all(isinstance(r, dict) and r.get("automatic") for r in regions)
+        selected = normalize_regions([] if automatic else regions or [], w, h, duration)
         trackers = [LocalTracker() if r["track"] else None for r in selected]
         last = 0
         from contextlib import nullcontext
@@ -76,6 +77,21 @@ def render_blur(source, destination, regions=None, progress=lambda *a: None, sto
                 if stop and stop.is_set(): raise InterruptedError()
                 time.sleep(.1)
         pool_context = ProDetectorPool() if gaussian is not None and not selected else nullcontext()
+        started = time.monotonic()
+        total = max(1, round(duration * float(rate)))
+        detected_count = 0
+        def report(stage, index, backend):
+            if not statistics:
+                return
+            elapsed = max(.001, time.monotonic() - started)
+            fps = index / elapsed
+            statistics({"stage": stage, "frame": index, "total": max(total, index),
+                        "percent": min(99, 100 * index / total), "fps": fps,
+                        "remaining": max(0, total-index) / fps if fps else None,
+                        "detected": detected_count, "skipped": max(0, index-detected_count),
+                        "backend": backend})
+        if gaussian is not None:
+            report("initializing", 0, "Gaussian Blur")
         with pool_context as pool:
             raw_frames = _frames(source, w, h, rate)
             tracked = BandTracker()
@@ -101,16 +117,22 @@ def render_blur(source, destination, regions=None, progress=lambda *a: None, sto
                                     if gaussian is not None:
                                         from haizflow.pipeline.huaha_pro import expand_bounds
                                         from haizflow.pipeline.huaha_gaussian import apply_bands
-                                        a,c,d,e = expand_bounds(box,w,h)
+                                        padded = isinstance(regions, list) and regions[selected.index(item)].get("padded", False) if regions and isinstance(regions[0], dict) else False
+                                        a,c,d,e = box if padded else expand_bounds(box,w,h)
                                         output = apply_bands(output, [(100*a/w,100*c/h,100*(d-a)/w,100*(e-c)/h)], gaussian)
                                     else:
                                         output = blur_frame(output, region)
                     else:
                         output = blur.apply(frame)
                 proc.stdin.write(output.tobytes())
+                if bands or (selected and output is not frame):
+                    detected_count += 1
                 now = time.monotonic()
                 if now-last > .3:
-                    progress(index, min(99, int(index / float(rate) / duration * 100)))
+                    if gaussian is not None and statistics:
+                        report("processing", index + 1, pool.detail if pool else "Gaussian Blur")
+                    else:
+                        progress(index, min(99, int(index / float(rate) / duration * 100)))
                     last = now
         proc.stdin.close()
 

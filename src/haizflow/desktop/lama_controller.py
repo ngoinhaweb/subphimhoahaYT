@@ -24,7 +24,7 @@ class _Worker(QObject):
                 from haizflow.pipeline.huaha_blur import render_blur
                 from haizflow.pipeline.huaha_gaussian import settings_from_mode
                 render_blur(self.args[0], self.args[1], self.args[3], self.progress.emit, self.stop, self.pause,
-                            gaussian=settings_from_mode(self.args[2]))
+                            gaussian=settings_from_mode(self.args[2]), statistics=self.statistics.emit)
                 self.finished.emit("Đã xuất video.", True)
                 return
             if self.args[2] == "sub-blur":
@@ -91,6 +91,8 @@ class _WorkspaceWorker(QObject):
             if gaussian_mode:
                 from haizflow.pipeline.huaha_gaussian import settings_from_mode
                 gaussian_settings = settings_from_mode(mode)
+                if regions and all(isinstance(r, dict) and r.get("automatic") for r in regions):
+                    regions = []
             blur_only = mode == "sub-blur" or gaussian_mode
             if processed and not blur_only:
                 from haizflow.services.resource_packs import ResourcePackManager
@@ -172,7 +174,9 @@ class _WorkspaceWorker(QObject):
                     from haizflow.pipeline.huaha_pro import expand_bounds
                     expanded = []
                     for box in boxes:
-                        x,y,r,b = expand_bounds(box, width, height) if regions else box
+                        index = len(expanded)
+                        padded = regions and index < len(regions) and regions[index].get("padded", False)
+                        x,y,r,b = expand_bounds(box, width, height) if regions and not padded else box
                         expanded.append((100*x/width,100*y/height,100*(r-x)/width,100*(b-y)/height))
                     frame = apply_bands(frame, expanded, gaussian_settings)
                 elif blur_only:

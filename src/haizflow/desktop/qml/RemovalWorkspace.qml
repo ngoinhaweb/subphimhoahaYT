@@ -111,6 +111,10 @@ Item {
         if (selected < 0 || selected >= regions.length) return
         let next = regions.slice()
         next[selected] = Object.assign({}, next[selected], patch)
+        if (root.subtitleMode === "gaussian" && patch.box) {
+            next[selected].automatic = false
+            next[selected].padded = false
+        }
         regions = next
     }
     function removeRegion() {
@@ -159,7 +163,13 @@ Item {
             if (stage === "sub" && root.tab === 0) {
                 if (root.lama.detectedBoxes.length) {
                     root.regions = []
-                    root.addRegion(root.lama.detectedBoxes[0])
+                    if (root.subtitleMode === "gaussian") {
+                        let bands = root.lama.detectedBoxes.map(box => ({
+                            box: box, start: 0, end: lama.duration, track: true,
+                            automatic: true, padded: true
+                        }))
+                        root.regions = bands; root.selected = 0
+                    } else root.addRegion(root.lama.detectedBoxes[0])
                 }
                 return
             }
