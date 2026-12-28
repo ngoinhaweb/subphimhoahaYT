@@ -939,7 +939,10 @@ def export_signature(video, *, validate: bool = True) -> str:
              next((t.visible for t in editor_document.tracks if t.track_id == c.track_id), False)]
             for c in editor_document.clips if c.metadata.get("huaha_dynamic")
         ]
+    from haizflow.services.full_hd_export import PROFILE_VERSION, applies_to_project
+
     return manual_artifacts.signature(
+        *([PROFILE_VERSION] if applies_to_project(video) else []),
         *(["huaha-masks-v2", manual_artifacts.file_state((video.files or {}).get("huaha_masks")), huaha_mask_style]
           if (video.files or {}).get("huaha_masks") else []),
         manual_artifacts.file_state(_video_input(video)),
@@ -2655,6 +2658,7 @@ def _run_export(video, reporter) -> None:
                 output_speed=getattr(video, "output_speed", 1.0),
                 editor_document=editor_document,
                 watermark_under_subtitles=huaha,
+                full_hd_profile=settings.get("variant") == "gian-the-viet" if settings else False,
             )
             reporter.update(91, "manual_export", "Đang ghép các lớp hình ảnh")
             finished = str(staging / "video-base.mp4")

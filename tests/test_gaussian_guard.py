@@ -58,7 +58,7 @@ def test_native_planes_unchanged_outside_mask_and_ten_bit():
         assert np.array_equal(y[:, :16], old[:, :16])
         assert not np.array_equal(y[36:46,16:48], old[36:46,16:48])
 
-def test_lossless_render_roundtrip(monkeypatch, tmp_path):
+def test_full_hd_render_roundtrip(monkeypatch, tmp_path):
     import subprocess
     from haizflow.pipeline import huaha_pro_gpu
     from haizflow.pipeline.gaussian_lossless import render_gaussian, _native_frames
@@ -87,12 +87,11 @@ def test_lossless_render_roundtrip(monkeypatch, tmp_path):
     def native(path):
         stream = next(s for s in probe_media(path)['streams'] if s['codec_type'] == 'video')
         return list(_native_frames(path, stream))
-    before, after = native(source), native(output)
-    assert len(before) == len(after) == 4
-    assert before[0] == after[0] and before[3] == after[3]
-    assert before[1] != after[1]
-    # All luma samples above the subtitle strip remain exactly equal.
-    assert before[1][:640*300] == after[1][:640*300]
+    # The final export is lossy H.264. Pixel-exact assertions apply to
+    # apply_native above, before the final scale and encode.
+    stream = next(s for s in probe_media(output)['streams'] if s['codec_type'] == 'video')
+    assert (stream['width'], stream['height'], stream['codec_name'], stream['pix_fmt']) == (1920, 1080, 'h264', 'yuv420p')
+    assert int(stream['nb_frames']) == len(frames)
     assert [s['codec_name'] for s in probe_media(output)['streams'] if s['codec_type']=='audio'] == ['aac']
 
 @pytest.mark.parametrize('fmt', ['yuv420p', 'yuv420p10le'])
@@ -127,4 +126,5 @@ def test_video_start_offset_preserved(monkeypatch, tmp_path, fmt):
     assert int(a['start_pts']) > 0
     for key in ('color_range', 'color_space', 'color_transfer', 'color_primaries'):
         assert a.get(key) == b.get(key)
-    assert list(_native_frames(source, a)) == list(_native_frames(output, b))
+    assert (b['width'], b['height'], b['pix_fmt']) == (1920, 1080, 'yuv420p')
+    assert a['nb_frames'] == b['nb_frames']

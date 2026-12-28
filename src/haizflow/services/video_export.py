@@ -294,7 +294,7 @@ def export_video(video, destination, *, overwrite: bool = False, cancel: threadi
             if range_ms is not None:
                 os.close(handle)
                 _render_range(source, Path(temporary), range_ms, video.export_preset, token, progress,
-                              timeline_speed=getattr(video, "output_speed", 1.0))
+                              timeline_speed=getattr(video, "output_speed", 1.0), full_hd_profile=_full_hd(video))
                 size = Path(temporary).stat().st_size
                 digest_value = _export_digest(Path(temporary), token)
                 copied = size
@@ -472,7 +472,7 @@ def _render_video_windows(video, document, windows, output, token, progress):
                 )
             if verified:
                 _render_range(Path(verified["resolved_outputs"]["video"]), part, window,
-                              video.export_preset, token, callback, timeline_speed=getattr(video, "output_speed", 1.0))
+                              video.export_preset, token, callback, timeline_speed=getattr(video, "output_speed", 1.0), full_hd_profile=_full_hd(video))
             else:
                 # The compiler writes fixed-name audio, subtitle and source
                 # intermediates. Shared staging would risk reusing stale files.
@@ -489,10 +489,16 @@ def _render_video_windows(video, document, windows, output, token, progress):
     if join:
         if progress:
             progress(93)
-        _join_result_parts(parts, output, token, video.export_preset)
+        _join_result_parts(parts, output, token, video.export_preset, full_hd_profile=_full_hd(video))
 
 
-def _join_result_parts(parts, output, token, preset):
+def _full_hd(video):
+    from haizflow.services.full_hd_export import applies_to_project
+
+    return applies_to_project(video)
+
+
+def _join_result_parts(parts, output, token, preset, *, full_hd_profile=False):
     """Copy picture packets; encode one continuous audio track across the cuts."""
     from haizflow.utils.ffmpeg import _binary, validate_video_integrity
 
@@ -540,11 +546,13 @@ def _join_result_parts(parts, output, token, preset):
         if not copy_picture:
             filters.append("".join(picture_labels) + f"concat=n={len(parts)}:v=1:a=0[picture]")
             picture = ["-map", "[picture]", "-c:v", "libx264", "-preset", "fast", "-crf",
-                       str(preset_settings(preset)["crf"]), "-fps_mode", "vfr"]
+                       str(23 if full_hd_profile else preset_settings(preset)["crf"]), "-fps_mode", "vfr"]
+            if full_hd_profile:
+                picture[picture.index("fast")] = "medium"
         mix = []
         if audio_labels:
             filters.append("".join(audio_labels) + f"concat=n={len(parts)}:v=0:a=1[mix]")
-            mix = ["-map", "[mix]", "-c:a", "aac", "-b:a", "192k"]
+            mix = ["-map", "[mix]", "-c:a", "aac", "-b:a", "128k" if full_hd_profile else "192k"]
         return [_binary("ffmpeg"), "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-xerror",
                 *inputs, *(["-filter_complex", ";".join(filters)] if filters else []), *picture, *mix,
                 "-movflags", "+faststart", str(output)]
@@ -584,7 +592,7 @@ def _run_join(command, token):
                 process.communicate()
 
 
-def _render_range(source, output, range_ms, preset, token, progress, *, timeline_speed: float = 1.0):
+def _render_range(source, output, range_ms, preset, token, progress, *, timeline_speed: float = 1.0, full_hd_profile=False):
     """Frame-accurate cut of the immutable composed render; never run AI."""
     from haizflow.pipeline.render import _ffmpeg_progress_fraction
     from haizflow.utils.ffmpeg import (
@@ -609,6 +617,12 @@ def _render_range(source, output, range_ms, preset, token, progress, *, timeline
     process = None
     encoder, encoder_args = preferred_export_encoder(preset_settings(preset)["crf"],
         dimensions=get_video_dimensions(str(source)), duration=duration)
+    filter_args = []
+    if full_hd_profile:
+        from haizflow.services.full_hd_export import VIDEO_ARGS, VIDEO_FILTER
+
+        encoder, encoder_args = VIDEO_ARGS[1], VIDEO_ARGS[2:]
+        filter_args = ["-vf", VIDEO_FILTER]
     attempts = [(encoder, encoder_args)]
     if encoder != "libx264":
         attempts.append(("libx264", ["-preset", "fast", "-crf", str(preset_settings(preset)["crf"])]))
@@ -624,7 +638,8 @@ def _render_range(source, output, range_ms, preset, token, progress, *, timeline
                 "-progress", str(meter), "-stats_period", "0.2", "-nostats",
                 "-ss", str(rendered_start), "-i", str(source), "-t", str(duration),
                 "-map", "0:v:0", "-map", "0:a:0?", "-c:v", encoder, *encoder_args, "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output),
+                *filter_args,
+                "-c:a", "aac", "-b:a", "128k" if full_hd_profile else "192k", "-movflags", "+faststart", str(output),
             ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                 errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             while True:

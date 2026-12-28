@@ -1,5 +1,4 @@
 """Lossless native-plane export for the standalone Gaussian subtitle mode."""
-import json
 import os
 import subprocess
 import tempfile
@@ -127,7 +126,6 @@ def apply_native(data, width, height, fmt, bands, settings, *, full=False, matri
 
 
 def _native_frames(source, stream):
-    import numpy as np
     w, h, fmt = int(stream["width"]), int(stream["height"]), stream["pix_fmt"]
     shapes, _, _, depth = _layout(w, h, fmt)
     size = sum(a*b for a, b in shapes) * (1 if depth == 8 else 2)
@@ -230,19 +228,20 @@ def render_gaussian(source, destination, regions, settings, progress, stop, paus
         chroma = stream.get("chroma_location")
         if chroma in ("left", "center", "topleft", "top", "bottomleft", "bottom"):
             color_args += ["-chroma_sample_location", chroma]
+        from haizflow.services.full_hd_export import AUDIO_ARGS, VIDEO_ARGS, VIDEO_FILTER
         # Raw video has no headers. Tag it on input as well as output, otherwise
         # FFmpeg can insert a color conversion across the entire frame.
         cmd = [_binary("ffmpeg"), "-nostdin", "-v", "error", "-y", "-copyts", "-f", "rawvideo",
                "-pix_fmt", fmt, "-s:v", f"{w}x{h}", "-r", str(rate), *color_args, "-i", "pipe:0",
                "-i", str(source), "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1",
-               "-c:v", "libx264", "-preset", "medium", "-qp", "0", "-pix_fmt", fmt,
-               "-c:a", "copy", "-movflags", "+faststart", "-fps_mode", "passthrough",
+               *VIDEO_ARGS, *AUDIO_ARGS, "-movflags", "+faststart", "-fps_mode", "passthrough",
                "-enc_time_base", str(time_base), "-video_track_timescale", str(time_base.denominator)]
         cmd += color_args
         sar = stream.get("sample_aspect_ratio", "1:1")
         filters = [f"settb=expr={time_base}", f"setpts=PTS+{start_pts}"]
         if sar and sar not in ("N/A", "0:1", "1:1"):
             filters.append("setsar=" + sar.replace(":", "/"))
+        filters.append(VIDEO_FILTER)
         cmd += ["-vf", ",".join(filters)]
         cmd.append(tmp)
         with tempfile.TemporaryFile() as errors:

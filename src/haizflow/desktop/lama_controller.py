@@ -191,7 +191,6 @@ class _WorkspaceWorker(QObject):
                         x,y,r,b = box
                         frame = blur_frame(frame, (100*x/width,100*y/height,100*(r-x)/width,100*(b-y)/height))
                 else:
-                    use_subtitle_inpainting = mode == "sub" and (not regions or tracked_boxes is not None)
                     if mode == "sub":
                         from haizflow.pipeline.lama_cuda import LamaCuda
                         from haizflow.core.model_integrity import verify_subtitle_ocr_models

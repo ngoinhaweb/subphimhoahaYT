@@ -181,6 +181,8 @@ def render_segment(video, document, range_ms, output, token, progress):
         has_overlays = any(clip.start_ms < end and clip.start_ms + clip.duration_ms > start
                            for clip in _active_overlays(document))
         base = directory / "base.mp4"
+        from haizflow.services.full_hd_export import applies_to_project
+
         manual_tools.render_video(source, str(audio_path), str(subtitles), str(base), video.output_format,
             resolved_subtitle_style(cues, video.subtitle_style), video.crop, video.video_id, region, video.watermark_text,
             subtitle_layout_override=bool(video.subtitle_layout_override),
@@ -191,6 +193,7 @@ def render_segment(video, document, range_ms, output, token, progress):
             subtitle_language=str(getattr(video, "subtitle_language", "") or getattr(video, "target_language", "")),
             export_preset="source" if has_overlays else video.export_preset,
             output_speed=1.0 if has_overlays else getattr(video, "output_speed", 1.0),
+            full_hd_profile=applies_to_project(video),
             **{name: getattr(video, name) for name in (
                 "watermark_scale_percent", "watermark_kind", "watermark_opacity_percent", "watermark_outline_percent",
                 "watermark_font_family", "watermark_text_color", "watermark_bold", "watermark_italic", "watermark_moving")},

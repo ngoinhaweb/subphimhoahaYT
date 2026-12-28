@@ -1859,6 +1859,7 @@ def render_video(
     editor_document=None,
     preview_proxy_edge: int = 0,
     watermark_under_subtitles: bool = False,
+    full_hd_profile: bool = False,
 ):
     """Render cropped video, positioned subtitles, and dubbed audio with FFmpeg."""
     subtitle_style = SubtitleStyle.model_validate(subtitle_style.model_dump())
@@ -1904,7 +1905,9 @@ def render_video(
 
     from haizflow.services.video_export import export_transform
 
-    transform = export_transform(subtitle_width, subtitle_height, export_preset, output_speed)
+    transform = export_transform(
+        subtitle_width, subtitle_height, "source" if full_hd_profile else export_preset, output_speed
+    )
     if compatibility_preview and (export_preset != "source" or transform["speed"] != 1.0):
         raise ValueError("Export transforms must not change the editor preview clock.")
 
@@ -2176,6 +2179,12 @@ def render_video(
 
     # Keep every overlay/caption on the original clock, then transform the
     # completed pixels in this same pass instead of re-encoding an MP4.
+    if full_hd_profile and not compatibility_preview:
+        from haizflow.services.full_hd_export import VIDEO_FILTER
+
+        tail = VIDEO_FILTER
+        vf_filter = (f"{vf_filter[:-6]},{tail}[outv]" if vf_filter.endswith("[outv]")
+                     else f"{vf_filter},{tail}")
     if transform["video"]:
         # Match the old finishing encoder's decoder-friendly pixel format.
         tail = ",".join([*transform["video"], "format=yuv420p"])
@@ -2220,6 +2229,10 @@ def render_video(
             "-movflags",
             "+faststart",
         ]
+    elif full_hd_profile:
+        from haizflow.services.full_hd_export import VIDEO_ARGS
+
+        video_encoder, video_encoder_args = VIDEO_ARGS[1], VIDEO_ARGS[2:]
     else:
         video_encoder, video_encoder_args = (
             preferred_video_encoder(encoding_quality)
@@ -2251,9 +2264,14 @@ def render_video(
         overlay_audio = "[final_audio]"
     cmd_prefix.extend(["-map", overlay_audio or "1:a:0", "-t", f"{output_duration:.6f}"])
     audio_args = (["-af", ",".join(transform["audio"])] if transform["audio"] and not overlay_audio else [])
-    if transform["video"]:
+    if transform["video"] or (full_hd_profile and not compatibility_preview):
         audio_args += ["-movflags", "+faststart"]
-    audio_args += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2", rel_output]
+    if full_hd_profile and not compatibility_preview:
+        from haizflow.services.full_hd_export import AUDIO_ARGS
+
+        audio_args += [*AUDIO_ARGS, "-ar", "48000", "-ac", "2", rel_output]
+    else:
+        audio_args += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2", rel_output]
 
     def run_render(encoder: str, encoder_args: list[str]):
         progress_handle, progress_path = tempfile.mkstemp(
